@@ -57,11 +57,6 @@ func (a *App) sprintRow(c *ui.Context, k *colors, s jira.Sprint) {
 			a.save()
 		}
 	}
-	var pose ui.Pose
-	if row.Hovered() {
-		pose = ui.Pose{Y: -2}
-	}
-	row.AnimatePose(pose, ui.Snappy)
 	row.Children(func() {
 		ui.Icon(c, icon("kanban")).Size(16, 16).TextColor(k.accent)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -219,11 +214,12 @@ func groupIssues(issues []jira.Issue) []column {
 }
 
 func (a *App) column(c *ui.Context, k *colors, name, category string, issues []jira.Issue) {
-	col := ui.Column(c.Key(name)).Width(280).MinHeight(0).Radius(14).Background(k.card.Alpha(0.55)).Border(1, k.cardBorder).Padding(8)
+	col := ui.Column(c.Key(name)).Width(272).MinHeight(0).Radius(12).Background(k.well).Padding(8)
+	fg, _ := statusColors(k, category, name)
 	col.Children(func() {
-		ui.Row(c).Padding(4, 6, 8, 6).Gap(8).AlignItems(ui.Center).Children(func() {
-			fg, bg := statusColors(k, category, name)
-			lozenge(c, name, fg, bg)
+		ui.Row(c).Padding(2, 6, 8, 6).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(4).Background(fg)
+			ui.Text(c, name).FontSize(12).FontWeight(650).TextColor(k.text)
 			ui.Text(c, fmt.Sprintf("%d", len(issues))).FontSize(12).TextColor(k.textFaint)
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
@@ -240,16 +236,10 @@ func (a *App) column(c *ui.Context, k *colors, name, category string, issues []j
 }
 
 func (a *App) card(c *ui.Context, k *colors, iss jira.Issue) {
-	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(8).Radius(10).Background(k.card).Border(1, k.cardBorder).
-		Shadow(0, 1, 2, 0, k.shadow).Cursor(ui.CursorPointer)
+	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(6).Radius(8).Background(k.card).Border(1, k.cardBorder).Cursor(ui.CursorPointer)
 	if card.Hovered() {
-		card.Border(1, k.accent.Alpha(0.4))
+		card.Background(k.hover)
 	}
-	var pose ui.Pose
-	if card.Hovered() {
-		pose = ui.Pose{Y: -3}
-	}
-	card.AnimatePose(pose, ui.Snappy)
 	if card.Clicked() {
 		a.openIssue(iss.Key, card.ClickModifiers()&(ui.Cmd|ui.Ctrl) != 0)
 	}

@@ -82,11 +82,7 @@ func (a *App) sideFooter(c *ui.Context, k *colors) {
 			site = a.baseURL
 		}
 		ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
-		n := 0
-		if a.cat != nil {
-			n = a.cat.Len()
-		}
-		ui.Text(c, fmt.Sprintf("%s · %d cached", site, n)).FontSize(11).TextColor(k.textFaint).SingleLine().Ellipsis("…")
+		ui.Text(c, site).FontSize(11).TextColor(k.textFaint).SingleLine().Ellipsis("…")
 		ui.Row(c).Gap(4).Padding(4, 0, 0, 0).Children(func() {
 			if iconButton(c, k, "panel-left", "Hide Sidebar", 26, 14).Clicked() {
 				a.sideHidden = true

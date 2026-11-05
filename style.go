@@ -2,60 +2,60 @@ package main
 
 import "github.com/egoist/mygo/ui"
 
-// colors are Kite's own, in light and dark windows: Jira's navy and blue,
-// on the soft cards GoRex and Kero use.
+// colors follow a Mac window: gray chrome, a white sheet of content, and
+// almost no color until a status needs it.
 type colors struct {
-	bgTop, bgMid, bgBottom, bgTint ui.Color
-	card, cardBorder, shadow       ui.Color
-	text, textMuted, textFaint     ui.Color
-	hover, pressed                 ui.Color
-	track, trackBorder, tabActive  ui.Color
-	tabSep                         ui.Color
-	panel, panelBorder, panelSel   ui.Color
-	backdrop                       ui.Color
-	line                           ui.Color
-	accent                         ui.Color
-	good, warn, bad, neutral       ui.Color
+	chrome, canvas             ui.Color
+	card, cardBorder, shadow   ui.Color
+	well                       ui.Color
+	text, textMuted, textFaint ui.Color
+	hover, pressed             ui.Color
+	track, tabActive, tabSep   ui.Color
+	panelBorder, panelSel      ui.Color
+	glassTint, backdrop        ui.Color
+	line                       ui.Color
+	accent                     ui.Color
+	good, warn, bad, neutral   ui.Color
 }
 
 var lightColors = colors{
-	bgTop: ui.Hex("#e7f0ff"), bgMid: ui.Hex("#f4f5f7"), bgBottom: ui.Hex("#eef1f4"),
-	bgTint:     ui.RGBA(12, 102, 228, 0.05),
-	card:       ui.RGBA(255, 255, 255, 0.94),
-	cardBorder: ui.RGBA(9, 30, 66, 0.08),
-	shadow:     ui.RGBA(9, 30, 66, 0.08),
+	chrome: ui.Hex("#ececef"), canvas: ui.Hex("#ffffff"),
+	card: ui.Hex("#ffffff"), cardBorder: ui.RGBA(0, 0, 0, 0.08),
+	shadow: ui.RGBA(0, 0, 0, 0.06),
+	well:   ui.Hex("#f5f5f7"),
 
-	text: ui.Hex("#172b4d"), textMuted: ui.Hex("#44546f"), textFaint: ui.Hex("#626f86"),
-	hover: ui.RGBA(9, 30, 66, 0.06), pressed: ui.RGBA(9, 30, 66, 0.1),
+	text: ui.Hex("#1d1d1f"), textMuted: ui.Hex("#6e6e73"), textFaint: ui.Hex("#8e8e93"),
+	hover: ui.RGBA(0, 0, 0, 0.045), pressed: ui.RGBA(0, 0, 0, 0.08),
 
-	track: ui.RGBA(255, 255, 255, 0.55), trackBorder: ui.RGBA(255, 255, 255, 0.8),
-	tabActive: ui.RGBA(255, 255, 255, 0.98), tabSep: ui.RGBA(9, 30, 66, 0.14),
+	track: ui.RGBA(0, 0, 0, 0.06), tabActive: ui.Hex("#ffffff"), tabSep: ui.RGBA(0, 0, 0, 0.12),
 
-	panel: ui.RGBA(255, 255, 255, 0.98), panelBorder: ui.RGBA(9, 30, 66, 0.1),
-	panelSel: ui.RGBA(12, 102, 228, 0.12), backdrop: ui.RGBA(9, 30, 66, 0.18),
-	line:   ui.RGBA(9, 30, 66, 0.08),
-	accent: ui.Hex("#0c66e4"),
-	good:   ui.Hex("#1f845a"), warn: ui.Hex("#b38600"), bad: ui.Hex("#c9372c"), neutral: ui.Hex("#626f86"),
+	panelBorder: ui.RGBA(255, 255, 255, 0.7),
+	panelSel:    ui.RGBA(0, 0, 0, 0.06),
+	glassTint:   ui.RGBA(255, 255, 255, 0.42),
+	backdrop:    ui.RGBA(0, 0, 0, 0.12),
+	line:        ui.RGBA(0, 0, 0, 0.08),
+	accent:      ui.Hex("#007aff"),
+	good:        ui.Hex("#248a3d"), warn: ui.Hex("#b25000"), bad: ui.Hex("#d70015"), neutral: ui.Hex("#8e8e93"),
 }
 
 var darkColors = colors{
-	bgTop: ui.Hex("#1c2b41"), bgMid: ui.Hex("#1d2125"), bgBottom: ui.Hex("#161a1d"),
-	bgTint:     ui.RGBA(87, 157, 255, 0.06),
-	card:       ui.RGBA(32, 38, 44, 0.94),
-	cardBorder: ui.RGBA(255, 255, 255, 0.08),
-	shadow:     ui.RGBA(0, 0, 0, 0.35),
+	chrome: ui.Hex("#2a2a2c"), canvas: ui.Hex("#1c1c1e"),
+	card: ui.Hex("#2c2c2e"), cardBorder: ui.RGBA(255, 255, 255, 0.08),
+	shadow: ui.RGBA(0, 0, 0, 0.4),
+	well:   ui.Hex("#232325"),
 
-	text: ui.Hex("#dee4ea"), textMuted: ui.Hex("#9fadbc"), textFaint: ui.Hex("#738496"),
+	text: ui.Hex("#f5f5f7"), textMuted: ui.Hex("#aeaeb2"), textFaint: ui.Hex("#8e8e93"),
 	hover: ui.RGBA(255, 255, 255, 0.06), pressed: ui.RGBA(255, 255, 255, 0.1),
 
-	track: ui.RGBA(255, 255, 255, 0.06), trackBorder: ui.RGBA(255, 255, 255, 0.08),
-	tabActive: ui.RGBA(255, 255, 255, 0.12), tabSep: ui.RGBA(255, 255, 255, 0.14),
+	track: ui.RGBA(255, 255, 255, 0.08), tabActive: ui.RGBA(255, 255, 255, 0.14), tabSep: ui.RGBA(255, 255, 255, 0.16),
 
-	panel: ui.RGBA(34, 39, 43, 0.98), panelBorder: ui.RGBA(255, 255, 255, 0.1),
-	panelSel: ui.RGBA(87, 157, 255, 0.18), backdrop: ui.RGBA(0, 0, 0, 0.45),
-	line:   ui.RGBA(255, 255, 255, 0.08),
-	accent: ui.Hex("#579dff"),
-	good:   ui.Hex("#4bce97"), warn: ui.Hex("#f5cd47"), bad: ui.Hex("#f87168"), neutral: ui.Hex("#9fadbc"),
+	panelBorder: ui.RGBA(255, 255, 255, 0.14),
+	panelSel:    ui.RGBA(255, 255, 255, 0.1),
+	glassTint:   ui.RGBA(40, 40, 42, 0.45),
+	backdrop:    ui.RGBA(0, 0, 0, 0.35),
+	line:        ui.RGBA(255, 255, 255, 0.1),
+	accent:      ui.Hex("#0a84ff"),
+	good:        ui.Hex("#30d158"), warn: ui.Hex("#ff9f0a"), bad: ui.Hex("#ff453a"), neutral: ui.Hex("#8e8e93"),
 }
 
 func colorsOf(c *ui.Context) *colors {
@@ -63,15 +63,6 @@ func colorsOf(c *ui.Context) *colors {
 		return &darkColors
 	}
 	return &lightColors
-}
-
-func paintBackground(p *ui.Painter, r ui.Rect, k *colors) {
-	h1 := r.H * 0.42
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1}, ui.LinearGradient{From: k.bgTop, To: k.bgMid, Angle: 180}, 0)
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1, W: r.W, H: r.H - h1}, ui.LinearGradient{From: k.bgMid, To: k.bgBottom, Angle: 180}, 0)
-	clear := k.bgTint
-	clear.A = 0
-	p.FillGradient(r, ui.LinearGradient{From: k.bgTint, To: clear, Angle: 90, Start: 0, End: 0.55}, 0)
 }
 
 func statusColors(k *colors, category, name string) (fg, bg ui.Color) {

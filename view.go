@@ -19,13 +19,17 @@ func (a *App) view(c *ui.Context) {
 	}
 	k := colorsOf(c)
 	a.shortcuts(c)
-	c.Root().Background(k.bgBottom)
-	ui.Column(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { paintBackground(p, r, k) }).Children(func() {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	} else {
+		c.Root().Background(k.chrome)
+	}
+	ui.Column(c).Fill().Children(func() {
 		a.titleBar(c, k)
 		body := ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
 		body.Children(func() {
 			a.sidePane(c, k)
-			ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Background(k.canvas).Children(func() {
 				a.header(c, k)
 				a.page(c, k)
 			})
@@ -48,14 +52,7 @@ func (a *App) titleBar(c *ui.Context, k *colors) {
 	} else {
 		left += 12
 	}
-	ui.Row(c).Height(titleH).Padding(0, 12, 0, left).Gap(12).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			mark := ui.Box(c).Size(22, 22).Radius(6).Background(k.accent).Center()
-			mark.Children(func() {
-				ui.Icon(c, icon("zap")).Size(14, 14).TextColor(ui.Hex("#ffffff"))
-			})
-			ui.Text(c, "Kite").FontSize(14).FontWeight(650).TextColor(k.text)
-		})
+	ui.Row(c).Height(titleH).Padding(0, 12, 0, left).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
 		a.tabStrip(c, k)
 		ui.Spacer(c).MinWidth(24)
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -133,8 +130,8 @@ func (a *App) sidePane(c *ui.Context, k *colors) {
 	if a.sideHidden {
 		w = 52
 	}
-	pane := ui.Column(c).Width(w).MinHeight(0).Background(k.card.Alpha(0.55)).Border(0, k.line)
-	pane.BorderWidth(0, 1, 0, 0)
+	pane := ui.Column(c).Width(w).MinHeight(0)
+	pane.BorderWidth(0, 1, 0, 0).BorderColor(k.line)
 	pane.Children(func() {
 		if a.sideHidden {
 			ui.Column(c).Padding(10, 0, 0, 0).AlignItems(ui.Center).Children(func() {
@@ -151,8 +148,8 @@ func (a *App) sidePane(c *ui.Context, k *colors) {
 
 func (a *App) header(c *ui.Context, k *colors) {
 	t := a.tab()
-	ui.Column(c).Background(k.card.Alpha(0.72)).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		ui.Row(c).Height(48).Padding(0, 14, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
+		ui.Row(c).Height(44).Padding(0, 14, 0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 			if t != nil {
 				ui.BackButton(c, t.Router)
 				ui.ForwardButton(c, t.Router)
@@ -161,12 +158,18 @@ func (a *App) header(c *ui.Context, k *colors) {
 			if t != nil {
 				title = a.titleFor(t.Router.Location())
 			}
-			ui.Text(c, title).FontSize(16).FontWeight(650).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(40)
+			ui.Text(c, title).FontSize(15).FontWeight(650).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(40)
 			ui.Spacer(c)
-			if iconButton(c, k, "refresh-cw", "Refresh", 30, 15).Tooltip("Refresh  ⌘R").Clicked() {
+			if a.sample {
+				ui.Text(c, "Sample").FontSize(12).TextColor(k.textFaint)
+				if ui.Button(c, "Connect").Clicked() {
+					a.openSettings()
+				}
+			}
+			if iconButton(c, k, "refresh-cw", "Refresh", 28, 15).Tooltip("Refresh").Clicked() {
 				a.refreshPage = true
 			}
-			field := ui.SearchField(c, &a.searchText).Width(240).Placeholder("Search issues")
+			field := ui.SearchField(c, &a.searchText).Width(220).Placeholder("Search")
 			if a.focusSearch {
 				field.Focus()
 				a.focusSearch = false
@@ -175,18 +178,8 @@ func (a *App) header(c *ui.Context, k *colors) {
 				a.submitSearch()
 			}
 		})
-		if a.sample {
-			ui.Row(c).Padding(0, 14, 8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icon("sparkles")).Size(14, 14).TextColor(k.accent)
-				ui.Text(c, "Sample site").FontSize(12).FontWeight(600).TextColor(k.text)
-				ui.Text(c, "Mira Chen, on data that stays on this computer. Connect your Jira when you want the real one.").FontSize(12).TextColor(k.textMuted).Shrink(1)
-				if ui.Button(c, "Connect").Clicked() {
-					a.openSettings()
-				}
-			})
-		}
 		if a.dbNotice != "" {
-			ui.Text(c, a.dbNotice).FontSize(12).TextColor(k.warn).Padding(0, 14, 8, 14)
+			ui.Text(c, a.dbNotice).FontSize(12).TextColor(k.warn).Padding(0, 16, 8, 16)
 		}
 	})
 }
@@ -233,7 +226,7 @@ func (a *App) page(c *ui.Context, k *colors) {
 				a.issuePage(c, k, r, r.Param("key"))
 			case r.Match("/work"):
 				r.Title("Your work")
-				a.listPage(c, k, r, "Your work", "Issues assigned to you that are still open.", "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC", "/work")
+				a.listPage(c, k, r, "Open issues assigned to you.", "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC", "/work")
 			case r.Match("/recent/{key}"):
 				a.issuePage(c, k, r, r.Param("key"))
 			case r.Match("/recent"):
@@ -251,7 +244,7 @@ func (a *App) page(c *ui.Context, k *colors) {
 					name = r.Param("pkey")
 				}
 				r.Title(name)
-				a.listPage(c, k, r, name, "Newest issues in "+r.Param("pkey")+".", "project = "+r.Param("pkey")+" ORDER BY updated DESC", "/project/"+r.Param("pkey"))
+				a.listPage(c, k, r, "Newest in "+r.Param("pkey")+".", "project = "+r.Param("pkey")+" ORDER BY updated DESC", "/project/"+r.Param("pkey"))
 			case r.Match("/board/{id}"):
 				a.boardPage(c, k, r)
 			case r.Match("/sprint/{id}/{key}"):

@@ -47,7 +47,7 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 					}
 				}
 			})
-			ui.Text(c, iss.Summary).FontSize(24).FontWeight(680).TextColor(k.text)
+			ui.Text(c, iss.Summary).FontSize(22).FontWeight(650).TextColor(k.text)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				fg, bg := statusColors(k, iss.StatusCategory, iss.Status)
 				lozenge(c, iss.Status, fg, bg)
@@ -85,7 +85,7 @@ func person(c *ui.Context, k *colors, name, role string) {
 }
 
 func (a *App) prose(c *ui.Context, k *colors, title, body string) {
-	ui.Column(c).Gap(6).Padding(14).Radius(12).Background(k.card).Border(1, k.cardBorder).Children(func() {
+	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, title).FontSize(12).FontWeight(650).TextColor(k.textFaint)
 		if strings.TrimSpace(body) == "" {
 			ui.Text(c, "No description.").FontSize(13).TextColor(k.textFaint)
@@ -115,13 +115,7 @@ func (a *App) comments(c *ui.Context, k *colors, iss jira.Issue) {
 		return
 	}
 	for _, com := range iss.Comments {
-		card := ui.Column(c.Key(com.ID)).Gap(6).Padding(12, 14).Radius(12).Background(k.card).Border(1, k.cardBorder)
-		var pose ui.Pose
-		if card.Hovered() {
-			pose = ui.Pose{Y: -1}
-		}
-		card.AnimatePose(pose, ui.Snappy)
-		card.Children(func() {
+		ui.Column(c.Key(com.ID)).Gap(6).Padding(12, 14).Radius(10).Background(k.well).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Avatar(c, com.Author, nil)
 				ui.Text(c, com.Author).FontSize(13).FontWeight(600).TextColor(k.text)

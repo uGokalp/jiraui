@@ -11,16 +11,15 @@ import (
 	"kite/internal/shelf"
 )
 
-func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, title, blurb, jql, path string) {
+func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path string) {
 	page := pageNum(r.Query("page"))
 	force := a.refreshPage
 	a.refreshPage = false
 	p, e := a.loadSearch(jql, page, true, force)
 	a.freshBar(c, k, e)
-	ui.Column(c).Padding(14, 18, 0, 18).Gap(2).Children(func() {
-		ui.Text(c, title).FontSize(20).FontWeight(680).TextColor(k.text)
-		ui.Text(c, blurb).FontSize(13).TextColor(k.textMuted)
-	})
+	if blurb != "" {
+		ui.Text(c, blurb).FontSize(12).TextColor(k.textMuted).Padding(12, 18, 2, 18)
+	}
 	if len(e.Body) == 0 && e.Refreshing {
 		skeletons(c, k, 7)
 		return
@@ -56,7 +55,7 @@ func (a *App) searchPage(c *ui.Context, k *colors, r *ui.Route) {
 	if r.Query("jql") != "" {
 		loc = "/search?jql=" + urlQuery(r.Query("jql"))
 	}
-	a.listPage(c, k, r, title, blurb, jql, loc)
+	a.listPage(c, k, r, blurb, jql, loc)
 }
 
 func (a *App) recentPage(c *ui.Context, k *colors) {
@@ -131,11 +130,8 @@ func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue) {
 	}
 	fg, bg := statusColors(k, iss.StatusCategory, iss.Status)
 	row.Children(func() {
-		badge := ui.Box(c).Size(18, 18).Radius(4).Background(typeColor(k, iss.Type)).Center().Shrink(0)
-		badge.Children(func() {
-			ui.Icon(c, typeIcon(iss.Type)).Size(12, 12).TextColor(ui.Hex("#ffffff"))
-		})
-		ui.Text(c, iss.Key).FontSize(12).FontWeight(650).TextColor(k.textMuted).Shrink(0)
+		ui.Icon(c, typeIcon(iss.Type)).Size(15, 15).TextColor(typeColor(k, iss.Type)).Shrink(0)
+		ui.Text(c, iss.Key).FontSize(12).FontWeight(600).TextColor(k.textMuted).Shrink(0)
 		ui.Text(c, iss.Summary).FontSize(13.5).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if iss.Priority != "" {
 			ui.Icon(c, priorityIcon(iss.Priority)).Size(14, 14).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
@@ -184,7 +180,8 @@ func (a *App) freshBar(c *ui.Context, k *colors, e shelf.Entry) {
 		})
 	}
 	label := freshLabel(e, time.Now())
-	if label == "" && e.Err == nil {
+	quiet := label == "" || label == "Just now" || label == "Cached"
+	if !e.Refreshing && e.Err == nil && quiet {
 		return
 	}
 	ui.Row(c).Padding(6, 18, 0, 18).Gap(8).AlignItems(ui.Center).Children(func() {

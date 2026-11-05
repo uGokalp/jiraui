@@ -66,7 +66,8 @@ func (a *App) open() {
 		StateKey:             "main",
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
-		BackgroundColor:      "light-dark(#f4f5f7, #1d2125)",
+		BackgroundColor:      "light-dark(#ececef, #1c1c1e)",
+		Vibrancy:             mygo.VibrancySidebar,
 		Content:              ui.View(a.view),
 	}
 	if ownControls {

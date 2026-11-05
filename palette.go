@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/catalog"
@@ -78,8 +79,10 @@ func (a *App) palette(c *ui.Context, k *colors) {
 	reveal := false
 	ui.DialogBase(c, &a.paletteOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(72, 0, 0, 0)
-		panel.Width(560).MaxHeight(460).Radius(16).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, ui.RGBA(0, 0, 0, 0.28)).Clip()
+		panel.Width(520).MaxHeight(440).Radius(14).
+			Material(glass.Glass{Style: glass.Regular, Tint: k.glassTint}).
+			Border(1, k.panelBorder).
+			Shadow(0, 18, 50, -12, ui.RGBA(0, 0, 0, 0.22))
 		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
 			ui.Icon(c, icon("search")).Size(16, 16).TextColor(k.textFaint)
 			in := ui.TextInputBase(c, &a.paletteQuery).Grow(1).FontSize(15).Placeholder("Issues, sprints, commands").AutoFocus()
