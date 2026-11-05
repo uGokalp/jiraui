@@ -1,0 +1,372 @@
+package jira
+
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// SampleTransport is a Jira Data Center that lives in the process, so the
+// app is usable with nothing to sign in to. Hold, when set, blocks each
+// request until the channel is closed, which is how tests prove the screen
+// keeps its last copy while a refresh is stuck.
+type SampleTransport struct {
+	mu    sync.Mutex
+	hold  <-chan struct{}
+	delay atomic.Int64
+	Hits  atomic.Int32
+}
+
+// Hold makes later requests wait until ch is closed. A nil channel does not wait.
+func (s *SampleTransport) Hold(ch <-chan struct{}) {
+	s.mu.Lock()
+	s.hold = ch
+	s.mu.Unlock()
+}
+
+// SetDelay waits before every response. Zero is instant.
+func (s *SampleTransport) SetDelay(d time.Duration) { s.delay.Store(int64(d)) }
+
+// RoundTrip serves the sample site.
+func (s *SampleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.Hits.Add(1)
+	s.mu.Lock()
+	hold := s.hold
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	if d := time.Duration(s.delay.Load()); d > 0 {
+		t := time.NewTimer(d)
+		select {
+		case <-t.C:
+		case <-req.Context().Done():
+			t.Stop()
+			return nil, req.Context().Err()
+		}
+	}
+	body, code, err := sampleRoute(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	if code == http.StatusNotFound {
+		return textResponse(req, code, []byte(`{"errorMessages":["not found"]}`), ""), nil
+	}
+	etag := etagOf(body)
+	if req.Header.Get("If-None-Match") == etag {
+		return textResponse(req, http.StatusNotModified, nil, etag), nil
+	}
+	return textResponse(req, code, body, etag), nil
+}
+
+func etagOf(body []byte) string {
+	h := fnv.New64a()
+	_, _ = h.Write(body)
+	return fmt.Sprintf(`"%x"`, h.Sum64())
+}
+
+func textResponse(req *http.Request, code int, body []byte, etag string) *http.Response {
+	h := make(http.Header)
+	h.Set("Content-Type", "application/json")
+	if etag != "" {
+		h.Set("ETag", etag)
+	}
+	return &http.Response{
+		StatusCode: code,
+		Status:     fmt.Sprintf("%d %s", code, http.StatusText(code)),
+		Header:     h,
+		Body:       io.NopCloser(strings.NewReader(string(body))),
+		Request:    req,
+	}
+}
+
+func sampleRoute(u *url.URL) ([]byte, int, error) {
+	path := u.Path
+	q := u.Query()
+	ok := func(v any) ([]byte, int, error) {
+		b, err := json.Marshal(v)
+		return b, http.StatusOK, err
+	}
+	switch {
+	case path == "/rest/api/2/myself":
+		return ok(map[string]string{
+			"name": "mchen", "displayName": "Mira Chen", "emailAddress": "mira@kite.test", "key": "mchen",
+		})
+	case path == "/rest/api/2/serverInfo":
+		return ok(map[string]string{
+			"serverTitle": "Kite Sample", "version": "9.12.15",
+			"baseUrl": "https://jira.kite.test", "deploymentType": "Server",
+		})
+	case path == "/rest/api/2/project":
+		return ok([]map[string]string{
+			{"id": "10000", "key": "PLAT", "name": "Platform Core"},
+			{"id": "10001", "key": "BILL", "name": "Billing"},
+		})
+	case path == "/rest/api/2/filter/favourite":
+		return ok([]map[string]string{
+			{"id": "1", "name": "Open bugs", "jql": `issuetype = Bug AND resolution = Unresolved ORDER BY updated DESC`},
+			{"id": "2", "name": "In review", "jql": `status = "In Review" ORDER BY updated DESC`},
+		})
+	case path == "/rest/api/2/search":
+		return sampleSearch(q)
+	case strings.HasPrefix(path, "/rest/api/2/issue/"):
+		key := strings.TrimPrefix(path, "/rest/api/2/issue/")
+		key, _, _ = strings.Cut(key, "/")
+		return sampleIssue(key)
+	case path == "/rest/agile/1.0/board":
+		return ok(map[string]any{
+			"maxResults": 50, "startAt": 0, "isLast": true,
+			"values": []map[string]any{
+				{"id": 7, "name": "Platform Scrum", "type": "scrum", "location": map[string]string{"projectKey": "PLAT"}},
+				{"id": 8, "name": "Billing Scrum", "type": "scrum", "location": map[string]string{"projectKey": "BILL"}},
+			},
+		})
+	case strings.HasPrefix(path, "/rest/agile/1.0/board/") && strings.HasSuffix(path, "/sprint"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/agile/1.0/board/"), "/sprint")
+		return sampleSprints(id)
+	case strings.HasPrefix(path, "/rest/agile/1.0/sprint/") && strings.HasSuffix(path, "/issue"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/agile/1.0/sprint/"), "/issue")
+		n, _ := strconv.Atoi(id)
+		start, _ := strconv.Atoi(q.Get("startAt"))
+		limit, _ := strconv.Atoi(q.Get("maxResults"))
+		return sampleSprintIssues(n, start, limit)
+	default:
+		return nil, http.StatusNotFound, nil
+	}
+}
+
+func sampleIssue(key string) ([]byte, int, error) {
+	for _, s := range sampleSeeds() {
+		if strings.EqualFold(s.Key, key) {
+			b, err := marshalIssue(s.Issue)
+			return b, http.StatusOK, err
+		}
+	}
+	return nil, http.StatusNotFound, nil
+}
+
+func sampleSearch(q url.Values) ([]byte, int, error) {
+	start, _ := strconv.Atoi(q.Get("startAt"))
+	limit, _ := strconv.Atoi(q.Get("maxResults"))
+	if limit <= 0 {
+		limit = 50
+	}
+	matched := matchJQL(q.Get("jql"))
+	return marshalPage(matched, start, limit)
+}
+
+func sampleSprintIssues(id, start, limit int) ([]byte, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var matched []Issue
+	for _, s := range sampleSeeds() {
+		if s.Sprint == id {
+			matched = append(matched, s.Issue)
+		}
+	}
+	return marshalPage(matched, start, limit)
+}
+
+func sampleSprints(board string) ([]byte, int, error) {
+	type sp struct {
+		id, board                     int
+		name, state, goal, start, end string
+	}
+	all := []sp{
+		{42, 7, "Platform 42", "active", "Ship the ledger export without the blank screen.", "2026-11-03T09:00:00.000+0000", "2026-11-14T17:00:00.000+0000"},
+		{41, 7, "Platform 41", "closed", "Search that keeps its place.", "2026-10-20T09:00:00.000+0000", "2026-10-31T17:00:00.000+0000"},
+		{43, 7, "Platform 43", "future", "Comments that feel instant.", "2026-11-17T09:00:00.000+0000", "2026-11-28T17:00:00.000+0000"},
+		{12, 8, "Billing November", "active", "Credit notes that add up.", "2026-11-01T09:00:00.000+0000", "2026-11-15T17:00:00.000+0000"},
+		{11, 8, "Billing October", "closed", "", "2026-10-01T09:00:00.000+0000", "2026-10-15T17:00:00.000+0000"},
+	}
+	var values []map[string]any
+	for _, s := range all {
+		if board != strconv.Itoa(s.board) {
+			continue
+		}
+		values = append(values, map[string]any{
+			"id": s.id, "name": s.name, "state": s.state, "goal": s.goal,
+			"startDate": s.start, "endDate": s.end, "originBoardId": s.board,
+		})
+	}
+	b, err := json.Marshal(map[string]any{"maxResults": 20, "startAt": 0, "isLast": true, "values": values})
+	return b, http.StatusOK, err
+}
+
+func marshalPage(issues []Issue, start, limit int) ([]byte, int, error) {
+	if start < 0 {
+		start = 0
+	}
+	if start > len(issues) {
+		start = len(issues)
+	}
+	end := start + limit
+	if end > len(issues) {
+		end = len(issues)
+	}
+	raw := make([]json.RawMessage, 0, end-start)
+	for _, iss := range issues[start:end] {
+		b, err := marshalIssue(iss)
+		if err != nil {
+			return nil, 0, err
+		}
+		raw = append(raw, b)
+	}
+	b, err := json.Marshal(map[string]any{
+		"startAt": start, "maxResults": limit, "total": len(issues), "issues": raw,
+	})
+	return b, http.StatusOK, err
+}
+
+func marshalIssue(iss Issue) ([]byte, error) {
+	comments := make([]any, 0, len(iss.Comments))
+	for _, c := range iss.Comments {
+		comments = append(comments, map[string]any{
+			"id": c.ID, "body": c.Body, "created": formatTime(c.Created),
+			"author": map[string]string{"displayName": c.Author, "name": c.Author},
+		})
+	}
+	fields := map[string]any{
+		"summary":     iss.Summary,
+		"description": iss.Description,
+		"issuetype":   map[string]string{"name": iss.Type},
+		"status": map[string]any{
+			"name":           iss.Status,
+			"statusCategory": map[string]string{"key": iss.StatusCategory},
+		},
+		"priority": map[string]string{"name": iss.Priority},
+		"project":  map[string]string{"key": iss.ProjectKey, "name": iss.ProjectName},
+		"labels":   iss.Labels,
+		"created":  formatTime(iss.Created),
+		"updated":  formatTime(iss.Updated),
+		"comment":  map[string]any{"comments": comments, "total": iss.CommentTotal},
+		"reporter": map[string]string{"displayName": iss.Reporter, "name": "oblake"},
+	}
+	if iss.Assignee != "" {
+		fields["assignee"] = map[string]string{"name": iss.Assignee, "displayName": iss.AssigneeName}
+	}
+	if iss.Labels == nil {
+		fields["labels"] = []string{}
+	}
+	return json.Marshal(map[string]any{"id": iss.ID, "key": iss.Key, "fields": fields})
+}
+
+func formatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000-0700")
+}
+
+func matchJQL(jql string) []Issue {
+	jql = strings.TrimSpace(jql)
+	if i := strings.Index(strings.ToLower(jql), "order by"); i >= 0 {
+		jql = jql[:i]
+	}
+	clauses := splitAND(jql)
+	var out []Issue
+	for _, s := range sampleSeeds() {
+		if matchClauses(s, clauses) {
+			out = append(out, s.Issue)
+		}
+	}
+	return out
+}
+
+func matchClauses(s seed, clauses []string) bool {
+	for _, c := range clauses {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		low := strings.ToLower(c)
+		switch {
+		case strings.Contains(low, "assignee = currentuser()"):
+			if s.Assignee != "mchen" {
+				return false
+			}
+		case strings.Contains(low, "resolution = unresolved"):
+			if s.StatusCategory == "done" {
+				return false
+			}
+		case strings.HasPrefix(low, "project"):
+			if !strings.EqualFold(s.ProjectKey, quoted(c)) && !strings.Contains(low, strings.ToLower(s.ProjectKey)) {
+				return false
+			}
+		case strings.HasPrefix(low, "issuetype") || strings.HasPrefix(low, "type"):
+			if !strings.EqualFold(s.Type, quoted(c)) {
+				return false
+			}
+		case strings.HasPrefix(low, "status"):
+			if !strings.EqualFold(s.Status, quoted(c)) {
+				return false
+			}
+		case strings.Contains(low, "text ~"):
+			q := strings.ToLower(quoted(c))
+			blob := strings.ToLower(s.Key + " " + s.Summary + " " + s.Description)
+			if q == "" || !strings.Contains(blob, q) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func splitAND(s string) []string {
+	var parts []string
+	var b strings.Builder
+	q := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '"' {
+			q = !q
+		}
+		if !q && i+5 <= len(s) && strings.EqualFold(s[i:i+5], " and ") {
+			parts = append(parts, b.String())
+			b.Reset()
+			i += 4
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	if b.Len() > 0 {
+		parts = append(parts, b.String())
+	}
+	return parts
+}
+
+func quoted(clause string) string {
+	if i := strings.IndexByte(clause, '"'); i >= 0 {
+		rest := clause[i+1:]
+		if j := strings.IndexByte(rest, '"'); j >= 0 {
+			return rest[:j]
+		}
+	}
+	fields := strings.Fields(clause)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[len(fields)-1]
+}
+
+// SampleClient is the in-process site, signed in as Mira Chen.
+func SampleClient() *Client {
+	rt := &SampleTransport{}
+	return &Client{
+		Base: "https://jira.kite.test", Auth: "bearer", Secret: "sample",
+		HTTP:     &http.Client{Transport: rt},
+		SampleRT: rt,
+	}
+}

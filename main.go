@@ -1,0 +1,81 @@
+// Kite is a native Jira Data Center client. It shows the last copy of a
+// page at once and refreshes it behind that, because the site is usually
+// slow and the page usually has not changed.
+package main
+
+import (
+	"log"
+	"runtime"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func main() {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a := newApp(dir)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if a.win != nil {
+			a.win.Restore()
+			a.win.Focus()
+		}
+	})
+	mygo.App.SetMenu(a.menu())
+	mygo.App.WhenReady(func() { a.open() })
+	mygo.App.OnActivate(func(hasVisible bool) {
+		if !hasVisible && a.win == nil {
+			a.open()
+		}
+	})
+	mygo.App.OnWindowAllClosed(func() {
+		if runtime.GOOS != "darwin" {
+			mygo.App.Quit()
+		}
+	})
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.save()
+		a.cancel()
+		if a.shelf != nil {
+			a.shelf.Close()
+		}
+		if a.db != nil {
+			_ = a.db.Close()
+		}
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (a *App) open() {
+	if a.shelf == nil {
+		a.load()
+	}
+	opts := mygo.WindowOptions{
+		Title:                "Kite",
+		Width:                1180,
+		Height:               760,
+		MinWidth:             860,
+		MinHeight:            560,
+		StateKey:             "main",
+		TitleBarStyle:        mygo.TitleBarHidden,
+		TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+		BackgroundColor:      "light-dark(#f4f5f7, #1d2125)",
+		Content:              ui.View(a.view),
+	}
+	if ownControls {
+		opts.TitleBarStyle = mygo.TitleBarDefault
+		opts.Frameless = true
+	}
+	a.win = mygo.NewWindow(opts)
+	a.win.OnClosed(func() {
+		a.save()
+		a.win = nil
+	})
+}

@@ -1,0 +1,288 @@
+package jira
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	apiRoot   = "/rest/api/2"
+	agileRoot = "/rest/agile/1.0"
+	fields    = "summary,description,status,issuetype,priority,assignee,reporter,project,updated,created,labels,comment"
+)
+
+// ErrUnauthorized means the site rejected the sign-in.
+var ErrUnauthorized = errors.New("jira: not signed in")
+
+// ErrNotFound means the issue or page does not exist.
+var ErrNotFound = errors.New("jira: not found")
+
+// HTMLError means a proxy or a sign-in page returned a document.
+var HTMLError = errors.New("jira returned a web page instead of JSON")
+
+// Client is one site.
+type Client struct {
+	Base     string
+	Auth     string // "bearer" or "basic"
+	User     string
+	Secret   string
+	HTTP     *http.Client
+	SampleRT *SampleTransport
+}
+
+// New builds a client for a Data Center site. caFile is an optional PEM
+// bundle added to the system roots, for a company proxy that signs TLS.
+func New(base, auth, user, secret, caFile string) (*Client, error) {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		return nil, errors.New("the site address is empty")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("the site address needs a host, like https://jira.example.com")
+	}
+	transport, err := transport(caFile)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		Base: base, Auth: auth, User: user, Secret: secret,
+		HTTP: &http.Client{Timeout: 60 * time.Second, Transport: transport},
+	}, nil
+}
+
+func transport(caFile string) (*http.Transport, error) {
+	var t *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = base.Clone()
+	} else {
+		t = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = 12 * time.Second
+	t.ResponseHeaderTimeout = 40 * time.Second
+	t.ExpectContinueTimeout = time.Second
+	t.MaxIdleConns = 8
+	t.MaxIdleConnsPerHost = 8
+	t.IdleConnTimeout = 90 * time.Second
+	if os.Getenv("KITE_HTTP1") == "1" {
+		t.ForceAttemptHTTP2 = false
+		t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	}
+	if caFile == "" {
+		return t, nil
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("certificate file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("the certificate file has no PEM certificates")
+	}
+	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return t, nil
+}
+
+func (c *Client) endpoint(path string, q url.Values) (string, error) {
+	u, err := url.Parse(c.Base + path)
+	if err != nil {
+		return "", err
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+type fetched struct {
+	body []byte
+	etag string
+	code int
+}
+
+func (c *Client) get(ctx context.Context, path string, q url.Values, etag string) (fetched, error) {
+	raw, err := c.endpoint(path, q)
+	if err != nil {
+		return fetched{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return fetched{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Kite/0.1")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	switch {
+	case c.Auth == "basic":
+		req.SetBasicAuth(c.User, c.Secret)
+	case c.Secret != "":
+		req.Header.Set("Authorization", "Bearer "+c.Secret)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return fetched{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		et := resp.Header.Get("ETag")
+		if et == "" {
+			et = etag
+		}
+		return fetched{etag: et, code: resp.StatusCode}, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return fetched{}, err
+	}
+	out := fetched{body: body, etag: resp.Header.Get("ETag"), code: resp.StatusCode}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return out, fmt.Errorf("%w (%s)", ErrUnauthorized, snippet(body))
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return out, fmt.Errorf("%w", ErrNotFound)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return out, fmt.Errorf("jira: %s %s", resp.Status, snippet(body))
+	}
+	if html := bytes.TrimSpace(body); len(html) > 0 && html[0] == '<' {
+		return out, HTMLError
+	}
+	return out, nil
+}
+
+func snippet(body []byte) string {
+	s := strings.TrimSpace(string(body))
+	var msg struct {
+		Messages []string          `json:"errorMessages"`
+		Errors   map[string]string `json:"errors"`
+	}
+	if json.Unmarshal(body, &msg) == nil && (len(msg.Messages) > 0 || len(msg.Errors) > 0) {
+		parts := append([]string{}, msg.Messages...)
+		for k, v := range msg.Errors {
+			parts = append(parts, k+": "+v)
+		}
+		s = strings.Join(parts, "; ")
+	}
+	if len(s) > 180 {
+		s = s[:180]
+	}
+	return s
+}
+
+func (c *Client) Search(ctx context.Context, jql string, start, limit int, etag string) (Page, string, bool, error) {
+	q := url.Values{}
+	q.Set("jql", jql)
+	q.Set("startAt", strconv.Itoa(start))
+	q.Set("maxResults", strconv.Itoa(limit))
+	q.Set("fields", fields)
+	res, err := c.get(ctx, apiRoot+"/search", q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return Page{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	page, err := parsePage(res.body)
+	return page, res.etag, false, err
+}
+
+func (c *Client) Issue(ctx context.Context, key, etag string) (Issue, string, bool, error) {
+	q := url.Values{}
+	q.Set("fields", fields)
+	res, err := c.get(ctx, apiRoot+"/issue/"+url.PathEscape(key), q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return Issue{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	iss, err := parseIssue(res.body)
+	return iss, res.etag, false, err
+}
+
+func (c *Client) Projects(ctx context.Context, etag string) ([]Project, string, bool, error) {
+	res, err := c.get(ctx, apiRoot+"/project", nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	list, err := parseProjects(res.body)
+	return list, res.etag, false, err
+}
+
+func (c *Client) Myself(ctx context.Context, etag string) (User, string, bool, error) {
+	res, err := c.get(ctx, apiRoot+"/myself", nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return User{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	u, err := parseUser(res.body)
+	return u, res.etag, false, err
+}
+
+func (c *Client) Server(ctx context.Context, etag string) (Server, string, bool, error) {
+	res, err := c.get(ctx, apiRoot+"/serverInfo", nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return Server{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	s, err := parseServer(res.body)
+	return s, res.etag, false, err
+}
+
+func (c *Client) Filters(ctx context.Context, etag string) ([]Filter, string, bool, error) {
+	res, err := c.get(ctx, apiRoot+"/filter/favourite", nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	list, err := parseFilters(res.body)
+	return list, res.etag, false, err
+}
+
+func (c *Client) Boards(ctx context.Context, etag string) ([]Board, string, bool, error) {
+	q := url.Values{}
+	q.Set("maxResults", "50")
+	res, err := c.get(ctx, agileRoot+"/board", q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	list, err := parseBoards(res.body)
+	return list, res.etag, false, err
+}
+
+func (c *Client) Sprints(ctx context.Context, boardID int, etag string) ([]Sprint, string, bool, error) {
+	q := url.Values{}
+	q.Set("state", "active,future,closed")
+	q.Set("maxResults", "20")
+	res, err := c.get(ctx, fmt.Sprintf("%s/board/%d/sprint", agileRoot, boardID), q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	list, err := parseSprints(res.body)
+	return list, res.etag, false, err
+}
+
+func (c *Client) SprintIssues(ctx context.Context, sprintID, start, limit int, etag string) (Page, string, bool, error) {
+	q := url.Values{}
+	q.Set("startAt", strconv.Itoa(start))
+	q.Set("maxResults", strconv.Itoa(limit))
+	q.Set("fields", fields)
+	res, err := c.get(ctx, fmt.Sprintf("%s/sprint/%d/issue", agileRoot, sprintID), q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return Page{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	page, err := parsePage(res.body)
+	return page, res.etag, false, err
+}
