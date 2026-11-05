@@ -2,7 +2,7 @@
 
 Kite is a native Jira Data Center client. It looks like the work you already do in Jira — your queue, a project, a sprint board, an issue — and it stays fast when the site is not.
 
-Jira Data Center is often slow on an enterprise network, and the thing you opened usually has not changed. Kite draws the last copy immediately and refreshes it behind that. A click never waits on a prefetch: background requests leave one lane free, and identical requests share one flight. Unchanged responses (HTTP 304, or the same body) do not touch the screen.
+Jira Data Center is often slow on an enterprise network, and the thing you opened usually has not changed. Kite reads a local index first, so a list you have seen comes back at once, and a list you have not still shows the issues already on this machine until the page arrives. Background refreshes leave one lane free, identical requests share one flight, and an unchanged response does not touch the screen.
 
 It is a [MyGo](https://mygo.egoist.dev) app: native UI drawn on the GPU, no web view, no cgo. macOS is the first target (hidden title bar, traffic lights, menu bar, keychain, ⌘K). The same window runs on Linux and Windows.
 

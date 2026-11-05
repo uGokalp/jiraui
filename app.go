@@ -79,7 +79,6 @@ type App struct {
 	busy                                                 bool
 	dbNotice                                             string
 
-	lists map[string]*ui.ListState
 	names map[string]string
 }
 
@@ -95,7 +94,7 @@ func newApp(dir string) *App {
 		ctx: ctx, cancel: cancel, dataDir: dir,
 		lanes: 4, sideW: 248, auth: "bearer",
 		projectsOpen: true, sprintsOpen: true, filtersOpen: true,
-		seen: map[string]int{}, lists: map[string]*ui.ListState{}, names: map[string]string{},
+		seen: map[string]int{}, names: map[string]string{},
 	}
 	return a
 }

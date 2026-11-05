@@ -44,6 +44,34 @@ func New(items []Item, save Save) *Catalog {
 	return c
 }
 
+// All returns every indexed issue, newest first.
+func (c *Catalog) All() []Item {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]Item, 0, len(c.items))
+	for _, it := range c.items {
+		out = append(out, it)
+	}
+	for i := 1; i < len(out); i++ {
+		j := i
+		for j > 0 && newer(out[j], out[j-1]) {
+			out[j], out[j-1] = out[j-1], out[j]
+			j--
+		}
+	}
+	return out
+}
+
+func newer(a, b Item) bool {
+	if !a.Updated.Equal(b.Updated) {
+		return a.Updated.After(b.Updated)
+	}
+	return a.Key < b.Key
+}
+
 // Len reports how many issues are indexed.
 func (c *Catalog) Len() int {
 	if c == nil {

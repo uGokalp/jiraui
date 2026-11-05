@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"kite/internal/jira"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -165,6 +167,25 @@ func saveShot(t *testing.T, tt *ui.Tester, path string) {
 	defer f.Close()
 	if err := png.Encode(f, tt.Image()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestListReadsTheIndexWhileJiraIsStuck(t *testing.T) {
+	a := newTestApp(t)
+	a.cat.Upsert([]jira.Issue{{
+		Key: "PLAT-9", Summary: "Indexed before the network", Status: "To Do", StatusCategory: "new",
+		Assignee: "mchen", ProjectKey: "PLAT",
+	}})
+	hold := make(chan struct{})
+	a.client.SampleRT.Hold(hold)
+	tt := ui.NewTester(a.view, 1200, 800)
+	if !tt.HasText("Indexed before the network") {
+		t.Fatalf("index did not paint\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	close(hold)
+	show(t, tt, a)
+	if !tt.HasText("Pay invoice export stalls on large ledgers") {
+		t.Fatal("server page did not replace the index")
 	}
 }
 

@@ -214,7 +214,7 @@ func groupIssues(issues []jira.Issue) []column {
 }
 
 func (a *App) column(c *ui.Context, k *colors, name, category string, issues []jira.Issue) {
-	col := ui.Column(c.Key(name)).Width(272).MinHeight(0).Radius(12).Background(k.well).Padding(8)
+	col := ui.Column(c.Key(name)).Width(272).Grow(1).MinHeight(0).Radius(12).Background(k.well).Padding(8)
 	fg, _ := statusColors(k, category, name)
 	col.Children(func() {
 		ui.Row(c).Padding(2, 6, 8, 6).Gap(6).AlignItems(ui.Center).Children(func() {

@@ -17,19 +17,25 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	a.refreshPage = false
 	p, e := a.loadSearch(jql, page, true, force)
 	a.freshBar(c, k, e)
-	if blurb != "" {
-		ui.Text(c, blurb).FontSize(12).TextColor(k.textMuted).Padding(12, 18, 2, 18)
+	issues := p.Issues
+	if len(e.Body) == 0 {
+		issues = a.issuesFromIndex(jql)
 	}
-	if len(e.Body) == 0 && e.Refreshing {
+	if blurb != "" && len(issues) > 0 {
+		ui.Text(c, blurb).FontSize(12).TextColor(k.textMuted).Padding(10, 16, 2, 16)
+	}
+	if len(issues) == 0 && e.Refreshing {
 		skeletons(c, k, 7)
 		return
 	}
-	if len(e.Body) == 0 && e.Err != nil {
+	if len(issues) == 0 && e.Err != nil {
 		a.errorState(c, k, e.Err)
 		return
 	}
-	a.issueList(c, k, path+":"+strconv.Itoa(page), p.Issues)
-	a.pager(c, k, path, page, p.Total, e)
+	a.groupedList(c, k, issues)
+	if len(e.Body) > 0 {
+		a.pager(c, k, path, page, p.Total, e)
+	}
 }
 
 func (a *App) searchPage(c *ui.Context, k *colors, r *ui.Route) {
@@ -83,31 +89,33 @@ func (a *App) recentPage(c *ui.Context, k *colors) {
 		ui.Text(c, "Nothing recent yet. Open an issue and it stays here.").FontSize(13).TextColor(k.textMuted).Padding(18, 20)
 		return
 	}
-	a.issueList(c, k, "recent", issues)
+	a.groupedList(c, k, issues)
 }
 
-func (a *App) issueList(c *ui.Context, k *colors, id string, issues []jira.Issue) {
+func (a *App) groupedList(c *ui.Context, k *colors, issues []jira.Issue) {
 	if len(issues) == 0 {
-		ui.Text(c, "No issues.").FontSize(13).TextColor(k.textMuted).Padding(18, 20)
+		ui.Text(c, "No issues.").FontSize(13).TextColor(k.textMuted).Padding(18, 16)
 		return
 	}
-	st := a.listState(id)
-	ui.List(c, st, len(issues), func(i int) {
-		a.issueRow(c, k, issues[i])
-	}).Grow(1).MinHeight(0)
-}
-
-func (a *App) listState(id string) *ui.ListState {
-	st := a.lists[id]
-	if st == nil {
-		st = &ui.ListState{}
-		a.lists[id] = st
-	}
-	return st
+	groups := statusGroups(issues)
+	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+		for _, g := range groups {
+			if len(groups) > 1 {
+				ui.Row(c.Key("h:"+g.name)).Height(32).Padding(8, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+					statusMark(c, k, g.category)
+					ui.Text(c, g.name).FontSize(12).FontWeight(600).TextColor(k.textMuted)
+					ui.Text(c, strconv.Itoa(len(g.issues))).FontSize(12).TextColor(k.textFaint)
+				})
+			}
+			for i := range g.issues {
+				a.issueRow(c, k, g.issues[i])
+			}
+		}
+	})
 }
 
 func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue) {
-	row := ui.Row(c.Key(iss.Key)).Height(48).Padding(0, 16, 0, 16).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	row := ui.Row(c.Key(iss.Key)).Height(36).Padding(0, 16, 0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if row.Hovered() {
 		row.Background(k.hover)
 	}
@@ -128,16 +136,37 @@ func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue) {
 		newTab := mods&ui.Cmd != 0 || mods&ui.Ctrl != 0
 		a.openIssue(iss.Key, newTab)
 	}
-	fg, bg := statusColors(k, iss.StatusCategory, iss.Status)
 	row.Children(func() {
-		ui.Icon(c, typeIcon(iss.Type)).Size(15, 15).TextColor(typeColor(k, iss.Type)).Shrink(0)
-		ui.Text(c, iss.Key).FontSize(12).FontWeight(600).TextColor(k.textMuted).Shrink(0)
-		ui.Text(c, iss.Summary).FontSize(13.5).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		statusMark(c, k, iss.StatusCategory)
+		ui.Text(c, iss.Key).FontSize(12).FontWeight(500).TextColor(k.textFaint).Shrink(0)
+		ui.Text(c, iss.Summary).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if iss.Priority != "" {
-			ui.Icon(c, priorityIcon(iss.Priority)).Size(14, 14).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
+			ui.Icon(c, priorityIcon(iss.Priority)).Size(13, 13).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
 		}
-		lozenge(c, iss.Status, fg, bg)
 		ui.Avatar(c, assigneeLabel(iss), nil).Shrink(0)
+	})
+}
+
+// statusMark is the small circle a list uses for a status: an outline
+// while it is waiting, a ring with a core while it is underway, filled
+// when it is done.
+func statusMark(c *ui.Context, k *colors, category string) {
+	fg, _ := statusColors(k, category, "")
+	mark := ui.Box(c).Size(14, 14).Shrink(0)
+	mark.Draw(func(p *ui.Painter, r ui.Rect) {
+		inset := float32(1.25)
+		box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
+		rad := box.W / 2
+		switch category {
+		case "done":
+			p.Fill(box, fg, rad)
+		case "indeterminate":
+			p.Stroke(box, fg, rad, 1.4)
+			core := box.W * 0.42
+			p.Fill(ui.Rect{X: box.X + (box.W-core)/2, Y: box.Y + (box.H-core)/2, W: core, H: core}, fg, core/2)
+		default:
+			p.Stroke(box, fg, rad, 1.4)
+		}
 	})
 }
 
@@ -171,28 +200,23 @@ func lozenge(c *ui.Context, text string, fg, bg ui.Color) {
 }
 
 func (a *App) freshBar(c *ui.Context, k *colors, e shelf.Entry) {
-	bar := ui.Box(c).Height(2)
-	if e.Refreshing {
-		x := bar.Loop("slide", 1100*time.Millisecond, ui.EaseInOut)
-		bar.Draw(func(p *ui.Painter, r ui.Rect) {
-			w := r.W * 0.28
-			p.Fill(ui.Rect{X: r.X + (r.W+w)*x - w, Y: r.Y, W: w, H: r.H}, k.accent, 1)
-		})
-	}
-	label := freshLabel(e, time.Now())
-	quiet := label == "" || label == "Just now" || label == "Cached"
-	if !e.Refreshing && e.Err == nil && quiet {
+	if !e.Refreshing && e.Err == nil {
 		return
 	}
-	ui.Row(c).Padding(6, 18, 0, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		if e.Refreshing {
-			ui.Spinner(c)
+	label := "Updating"
+	col := k.accent
+	if !e.Refreshing {
+		label = "Showing saved copy"
+		col = k.warn
+		if len(e.Body) == 0 {
+			return
 		}
-		if label != "" {
-			ui.Text(c, label).FontSize(12).TextColor(k.textFaint)
-		}
-		if e.Err != nil && len(e.Body) > 0 {
-			ui.Text(c, explain(e.Err)).FontSize(12).TextColor(k.bad).Shrink(1).SingleLine().Ellipsis("…")
+	}
+	ui.Row(c).Height(22).Padding(4, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(col)
+		ui.Text(c, label).FontSize(12).TextColor(k.textFaint)
+		if e.Err != nil && e.Refreshing == false {
+			ui.Text(c, explain(e.Err)).FontSize(12).TextColor(k.textMuted).Shrink(1).SingleLine().Ellipsis("…")
 		}
 	})
 }
