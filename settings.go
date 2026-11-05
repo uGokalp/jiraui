@@ -38,7 +38,7 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 			}
 			ui.Field(c, "Company certificate", func() {
 				ui.TextInput(c, &a.draftCA).Placeholder("Optional path to a PEM file")
-			}).Description("Only if a proxy signs HTTPS with a certificate this Mac does not already trust.")
+			}).Description("Only if a proxy signs HTTPS with a certificate this computer does not already trust.")
 			ui.Text(c, "Requests at once").FontSize(12).FontWeight(650).TextColor(k.textMuted)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "Fewer requests").Disabled(a.draftLanes <= 1).Clicked() {

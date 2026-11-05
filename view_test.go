@@ -189,6 +189,53 @@ func TestListReadsTheIndexWhileJiraIsStuck(t *testing.T) {
 	}
 }
 
+func TestSprintColumnsStayOnScreen(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1280, 800)
+	show(t, tt, a)
+	if err := tt.Click("Platform 42"); err != nil {
+		t.Fatal(err)
+	}
+	show(t, tt, a)
+	tt.Advance(time.Second)
+	header, ok := tt.Find("To Do")
+	if !ok || header.Y < 0 {
+		t.Fatalf("column header %+v", header)
+	}
+	card, ok := tt.Find("PLAT-131")
+	if !ok || card.Y < header.Y {
+		t.Fatalf("first card %+v header %+v", card, header)
+	}
+}
+
+func TestNewTabCanGoBack(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	if err := tt.ClickWith(ui.Ctrl, "Pay invoice export stalls on large ledgers"); err != nil {
+		t.Fatal(err)
+	}
+	show(t, tt, a)
+	tt.Advance(time.Second)
+	if err := tt.Click("Back"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Open issues assigned to you.") {
+		t.Fatalf("back from a new tab\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+}
+
+func TestSettingsKeepsADraft(t *testing.T) {
+	a := newTestApp(t)
+	a.drafting = true
+	a.draftURL = "https://jira.example.com/browse/PLAT-1"
+	a.draftSecret = "token"
+	a.openSettings()
+	if a.draftURL != "https://jira.example.com/browse/PLAT-1" || a.draftSecret != "token" {
+		t.Fatalf("draft reset to %q %q", a.draftURL, a.draftSecret)
+	}
+}
+
 func TestNewTab(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)

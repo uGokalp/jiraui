@@ -691,11 +691,16 @@ func (a *App) openIssue(key string, newTab bool) {
 		return
 	}
 	a.noteRecent(key)
+	t := a.tab()
 	if newTab {
-		a.addTab("/issue/" + key)
+		from := "/work"
+		if t != nil {
+			from = t.Router.Location()
+		}
+		tab := a.addTab(from)
+		tab.Router.Push(issueURL(from, key))
 		return
 	}
-	t := a.tab()
 	if t == nil {
 		a.addTab("/issue/" + key)
 		return
@@ -712,6 +717,21 @@ func (a *App) openIssue(key string, newTab bool) {
 	}
 	t.Router.Push(base + "/" + key)
 	a.save()
+}
+
+func issueURL(from, key string) string {
+	base := from
+	if i := strings.IndexByte(base, '?'); i >= 0 {
+		base = base[:i]
+	}
+	if i := strings.LastIndex(base, "/"); i > 0 && looksLikeKey(base[i+1:]) {
+		base = base[:i]
+	}
+	switch {
+	case base == "/settings" || strings.HasPrefix(base, "/board") || base == "" || base == "/":
+		base = "/issue"
+	}
+	return base + "/" + key
 }
 
 func (a *App) noteRecent(key string) {
@@ -823,6 +843,7 @@ func (a *App) connect() {
 			}
 			a.me, a.srv = me, srv
 			a.formErr = ""
+			a.drafting = false
 			a.swap(client, siteFile(base))
 			if a.shelf != nil {
 				a.shelf.SetLanes(a.lanes)

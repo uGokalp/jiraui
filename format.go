@@ -138,9 +138,30 @@ func listPath(path string) string {
 			return "/board/" + parts[1]
 		}
 	case "issue":
-		return "/work"
+		return ""
 	}
 	return "/work"
+}
+
+// sidebarSelection is the sidebar item for a location. Filters keep their
+// query. A bare issue opened in its own tab does not pretend to be Your work.
+func sidebarSelection(loc string) string {
+	path, raw, _ := strings.Cut(loc, "?")
+	if strings.HasPrefix(path, "/issue/") {
+		return ""
+	}
+	if path == "/search" && raw != "" {
+		q, err := url.ParseQuery(raw)
+		if err != nil {
+			return "/search"
+		}
+		q.Del("page")
+		if enc := q.Encode(); enc != "" {
+			return "/search?" + enc
+		}
+		return "/search"
+	}
+	return listPath(path)
 }
 
 func explain(err error) string {

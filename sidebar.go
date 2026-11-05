@@ -13,7 +13,7 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 	t := a.tab()
 	sel := "/work"
 	if t != nil {
-		sel = listPath(t.Router.Path())
+		sel = sidebarSelection(t.Router.Location())
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		side := ui.Sidebar(c, &sel, func() {
@@ -37,7 +37,7 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 				})
 			}
 		}).Grow(1)
-		if side.Changed() && t != nil && sel != t.Router.Path() && sel != "/no-sprint" {
+		if side.Changed() && t != nil && sel != "" && sel != t.Router.Location() && sel != "/no-sprint" {
 			t.Router.Push(sel)
 			a.save()
 		}

@@ -300,8 +300,9 @@ func parseBoards(body []byte) ([]Board, error) {
 	return out, nil
 }
 
-func parseSprints(body []byte) ([]Sprint, error) {
+func parseSprints(body []byte) ([]Sprint, bool, error) {
 	var raw struct {
+		IsLast bool `json:"isLast"`
 		Values []struct {
 			ID        int    `json:"id"`
 			Name      string `json:"name"`
@@ -313,7 +314,7 @@ func parseSprints(body []byte) ([]Sprint, error) {
 		} `json:"values"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	out := make([]Sprint, 0, len(raw.Values))
 	for _, s := range raw.Values {
@@ -322,7 +323,7 @@ func parseSprints(body []byte) ([]Sprint, error) {
 			Start: parseTime(s.StartDate), End: parseTime(s.EndDate), BoardID: s.Origin,
 		})
 	}
-	return out, nil
+	return out, raw.IsLast || len(out) == 0, nil
 }
 
 func parseFilters(body []byte) ([]Filter, error) {

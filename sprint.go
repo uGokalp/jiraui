@@ -172,12 +172,13 @@ func (a *App) sprintMeta(id int) (goal, state string) {
 
 func (a *App) board(c *ui.Context, k *colors, issues []jira.Issue) {
 	cols := groupIssues(issues)
-	ui.ScrollHorizontal(c).Grow(1).MinHeight(0).Padding(4, 12, 16, 12).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Stretch).Grow(1).Children(func() {
-			for _, col := range cols {
-				a.column(c, k, col.name, col.category, col.issues)
-			}
-		})
+	// Stretch the columns to the viewport. A horizontal scroll centers a
+	// child that is taller than it, which hid the column titles above the
+	// window and left the cards with nothing to scroll.
+	ui.ScrollHorizontal(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Padding(8, 12, 16, 12).Children(func() {
+		for _, col := range cols {
+			a.column(c, k, col.name, col.category, col.issues)
+		}
 	})
 }
 
@@ -190,10 +191,6 @@ func groupIssues(issues []jira.Issue) []column {
 	order := []string{"To Do", "In Progress", "In Review", "Done"}
 	seen := map[string]bool{}
 	var names []string
-	for _, n := range order {
-		names = append(names, n)
-		seen[n] = true
-	}
 	for _, iss := range issues {
 		name := iss.Status
 		if name == "" {
@@ -204,6 +201,20 @@ func groupIssues(issues []jira.Issue) []column {
 			names = append(names, name)
 		}
 	}
+	var ordered []string
+	used := map[string]bool{}
+	for _, n := range order {
+		if seen[n] {
+			ordered = append(ordered, n)
+			used[n] = true
+		}
+	}
+	for _, n := range names {
+		if !used[n] {
+			ordered = append(ordered, n)
+		}
+	}
+	names = ordered
 	cols := make([]column, len(names))
 	for i, n := range names {
 		cols[i] = column{name: n}

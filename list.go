@@ -53,7 +53,7 @@ func (a *App) searchPage(c *ui.Context, k *colors, r *ui.Route) {
 			r.Title("Search")
 			ui.Column(c).Padding(28, 24).Gap(8).Children(func() {
 				ui.Text(c, "Search Jira").FontSize(20).FontWeight(680).TextColor(k.text)
-				ui.Text(c, "Type in the field above, or press ⌘K to jump to an issue you have already opened.").FontSize(13).TextColor(k.textMuted).MaxWidth(460)
+				ui.Text(c, "Type in the field above, or press "+cmdPalette.Keys+" to jump to an issue you have already opened.").FontSize(13).TextColor(k.textMuted).MaxWidth(460)
 			})
 			return
 		}
@@ -88,7 +88,7 @@ func (a *App) recentPage(c *ui.Context, k *colors) {
 	a.freshBar(c, k, entry)
 	ui.Column(c).Padding(14, 18, 0, 18).Gap(2).Children(func() {
 		ui.Text(c, "Recent").FontSize(20).FontWeight(680).TextColor(k.text)
-		ui.Text(c, "Issues you opened on this Mac, newest first.").FontSize(13).TextColor(k.textMuted)
+		ui.Text(c, "Issues you opened on this computer, newest first.").FontSize(13).TextColor(k.textMuted)
 	})
 	if len(issues) == 0 {
 		ui.Text(c, "Nothing recent yet. Open an issue and it stays here.").FontSize(13).TextColor(k.textMuted).Padding(18, 20)

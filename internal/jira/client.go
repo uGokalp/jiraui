@@ -288,15 +288,38 @@ func (c *Client) Boards(ctx context.Context, etag string) ([]Board, string, bool
 }
 
 func (c *Client) Sprints(ctx context.Context, boardID int, etag string) ([]Sprint, string, bool, error) {
-	q := url.Values{}
-	q.Set("state", "active,future,closed")
-	q.Set("maxResults", "20")
-	res, err := c.get(ctx, fmt.Sprintf("%s/board/%d/sprint", agileRoot, boardID), q, etag)
-	if err != nil || res.code == http.StatusNotModified {
-		return nil, res.etag, res.code == http.StatusNotModified, err
+	var all []Sprint
+	var gotETag string
+	for start, n := 0, 0; n < 10; n++ {
+		q := url.Values{}
+		q.Set("state", "active,future,closed")
+		q.Set("maxResults", "50")
+		q.Set("startAt", strconv.Itoa(start))
+		useETag := ""
+		if n == 0 {
+			useETag = etag
+		}
+		res, err := c.get(ctx, fmt.Sprintf("%s/board/%d/sprint", agileRoot, boardID), q, useETag)
+		if err != nil {
+			return nil, res.etag, false, err
+		}
+		if n == 0 && res.code == http.StatusNotModified {
+			return nil, res.etag, true, nil
+		}
+		list, last, err := parseSprints(res.body)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if n == 0 {
+			gotETag = res.etag
+		}
+		all = append(all, list...)
+		start += len(list)
+		if last || len(list) < 50 {
+			break
+		}
 	}
-	list, err := parseSprints(res.body)
-	return list, res.etag, false, err
+	return all, gotETag, false, nil
 }
 
 func (c *Client) SprintIssues(ctx context.Context, sprintID, start, limit int, etag string) (Page, string, bool, error) {

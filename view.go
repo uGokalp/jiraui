@@ -53,10 +53,10 @@ func (a *App) titleBar(c *ui.Context, k *colors) {
 		a.tabStrip(c, k)
 		ui.Spacer(c).MinWidth(24)
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if iconButton(c, k, "command", "Command Palette", 30, 16).Tooltip("Command Palette  ⌘K").Clicked() {
+			if iconButton(c, k, "command", "Command Palette", 30, 16).Tooltip("Command Palette  " + cmdPalette.Keys).Clicked() {
 				a.openPalette()
 			}
-			if iconButton(c, k, "plus", "New Tab", 30, 16).Tooltip("New Tab  ⌘T").Clicked() {
+			if iconButton(c, k, "plus", "New Tab", 30, 16).Tooltip("New Tab  " + cmdNewTab.Keys).Clicked() {
 				cur := "/work"
 				if t := a.tab(); t != nil {
 					cur = t.Router.Location()
@@ -199,8 +199,14 @@ func (a *App) submitSearch() {
 }
 
 func (a *App) openSettings() {
-	if t := a.tab(); t != nil {
+	t := a.tab()
+	if t == nil {
+		return
+	}
+	if !a.drafting {
 		a.prepareDrafts()
+	}
+	if t.Router.Path() != "/settings" {
 		t.Router.Push("/settings")
 		a.save()
 	}
