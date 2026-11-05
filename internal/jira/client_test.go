@@ -112,6 +112,42 @@ func TestClientBasicAndUnauthorized(t *testing.T) {
 	}
 }
 
+func TestBaseURLDropsBrowseAndBasicIsCaseInsensitive(t *testing.T) {
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/rest/api/2/myself" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"errorMessages":["nope"]}`))
+			return
+		}
+		user, pass, _ := r.BasicAuth()
+		if user != "mira" || pass != "pw" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"name":"mira","displayName":"Mira"}`))
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL+"/browse/PLAT-1", "Basic", "mira", "pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _, _, err := c.Myself(context.Background(), "")
+	if err != nil || u.Display != "Mira" || gotPath != "/rest/api/2/myself" {
+		t.Fatalf("user %+v path %s auth %s err %v", u, gotPath, gotAuth, err)
+	}
+	_, _, _, err = c.Issue(context.Background(), "..", "")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	_, _, _, err = c.Projects(context.Background(), "")
+	if err == nil || errors.Is(err, ErrUnauthorized) {
+		t.Fatal(err)
+	}
+}
+
 func TestHTMLIsAnError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -164,6 +200,19 @@ func TestSampleSearchPaginationAndSprint(t *testing.T) {
 	board, _, _, err := c.SprintIssues(ctx, 42, 0, 50, "")
 	if err != nil || board.Total < 5 {
 		t.Fatal(err, board.Total)
+	}
+	if got := matchJQL(`text ~ "order by priority" AND project = BILL`); len(got) != 0 && got[0].ProjectKey == "PLAT" {
+		t.Fatal("quoted order by cut the query")
+	}
+	if got := matchJQL(`project != PLAT`); len(got) == 0 || got[0].ProjectKey == "PLAT" {
+		for _, iss := range got {
+			if iss.ProjectKey == "PLAT" {
+				t.Fatal("project != PLAT returned PLAT")
+			}
+		}
+	}
+	if got := matchJQL(`text ~ "say \"hi\""`); len(got) != 0 {
+		t.Fatal(got)
 	}
 	iss, _, _, err := c.Issue(ctx, "plat-128", "")
 	if err != nil || !strings.Contains(strings.ToLower(iss.Description), "ledger export") || len(iss.Comments) != 2 {

@@ -18,8 +18,10 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	p, e := a.loadSearch(jql, page, true, force)
 	a.freshBar(c, k, e)
 	issues := p.Issues
+	local := false
 	if len(e.Body) == 0 {
 		issues = a.issuesFromIndex(jql)
+		local = len(issues) > 0
 	}
 	if blurb != "" && len(issues) > 0 {
 		ui.Text(c, blurb).FontSize(12).TextColor(k.textMuted).Padding(10, 16, 2, 16)
@@ -31,6 +33,9 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	if len(issues) == 0 && e.Err != nil {
 		a.errorState(c, k, e.Err)
 		return
+	}
+	if local && e.Err != nil && !e.Refreshing {
+		ui.Text(c, "Showing saved issues. "+explain(e.Err)).FontSize(12).TextColor(k.warn).Padding(4, 16, 0, 16)
 	}
 	a.groupedList(c, k, issues)
 	if len(e.Body) > 0 {

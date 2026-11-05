@@ -30,9 +30,6 @@ func (g *gate) set(lanes int) {
 	g.mu.Lock()
 	g.max = lanes
 	g.bgMax = lanes - 1
-	if g.bgMax < 1 {
-		g.bgMax = lanes
-	}
 	g.cond.Broadcast()
 	g.mu.Unlock()
 }

@@ -55,29 +55,39 @@ func indexUnderstands(jql string) bool {
 
 func indexMatch(it catalog.Item, jql, me string) bool {
 	for _, clause := range splitClauses(stripOrder(jql)) {
-		c := strings.TrimSpace(clause)
-		if c == "" {
+		field, op, val, ok := indexClause(clause)
+		if !ok {
 			continue
 		}
-		low := strings.ToLower(c)
-		switch {
-		case strings.Contains(low, "currentuser()"):
-			if me == "" || !strings.EqualFold(it.Assignee, me) {
+		switch field {
+		case "assignee":
+			if op != "=" {
 				return false
 			}
-		case strings.Contains(low, "unresolved"):
-			if it.Category == "done" {
+			if strings.EqualFold(val, "currentUser()") {
+				if me == "" || !strings.EqualFold(it.Assignee, me) {
+					return false
+				}
+			} else if !strings.EqualFold(it.Assignee, val) {
 				return false
 			}
-		case strings.HasPrefix(low, "project"):
-			key := clauseValue(c)
-			if key == "" || !strings.EqualFold(it.Project, key) {
+		case "resolution":
+			if op == "=" && strings.EqualFold(val, "unresolved") && it.Category == "done" {
 				return false
 			}
-		case strings.Contains(low, "text ~"):
-			q := strings.ToLower(clauseValue(c))
+		case "project":
+			if op == "=" && !strings.EqualFold(it.Project, val) {
+				return false
+			}
+			if op == "!=" && strings.EqualFold(it.Project, val) {
+				return false
+			}
+		case "text":
+			if op != "~" {
+				return false
+			}
 			blob := strings.ToLower(it.Key + " " + it.Summary)
-			if q == "" || !strings.Contains(blob, q) {
+			if val == "" || !strings.Contains(blob, strings.ToLower(val)) {
 				return false
 			}
 		}
@@ -85,9 +95,36 @@ func indexMatch(it catalog.Item, jql, me string) bool {
 	return true
 }
 
+func indexClause(clause string) (field, op, val string, ok bool) {
+	clause = strings.TrimSpace(clause)
+	parts := strings.Fields(clause)
+	if len(parts) < 3 {
+		return "", "", "", false
+	}
+	field = strings.ToLower(parts[0])
+	op = parts[1]
+	if op != "=" && op != "!=" && op != "~" {
+		return "", "", "", false
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(clause[len(parts[0]):]), op))
+	val = clauseValue(rest)
+	return field, op, val, true
+}
+
 func stripOrder(jql string) string {
-	if i := strings.Index(strings.ToLower(jql), "order by"); i >= 0 {
-		return jql[:i]
+	q := false
+	low := strings.ToLower(jql)
+	for i := 0; i < len(jql); i++ {
+		if jql[i] == '\\' && q && i+1 < len(jql) {
+			i++
+			continue
+		}
+		if jql[i] == '"' {
+			q = !q
+		}
+		if !q && i+8 <= len(jql) && low[i:i+8] == "order by" {
+			return jql[:i]
+		}
 	}
 	return jql
 }
@@ -115,17 +152,27 @@ func splitClauses(s string) []string {
 }
 
 func clauseValue(clause string) string {
-	if i := strings.IndexByte(clause, '"'); i >= 0 {
-		rest := clause[i+1:]
-		if j := strings.IndexByte(rest, '"'); j >= 0 {
-			return rest[:j]
+	clause = strings.TrimSpace(clause)
+	if len(clause) >= 2 && clause[0] == '"' {
+		var b strings.Builder
+		for i := 1; i < len(clause); i++ {
+			if clause[i] == '\\' && i+1 < len(clause) {
+				b.WriteByte(clause[i+1])
+				i++
+				continue
+			}
+			if clause[i] == '"' {
+				break
+			}
+			b.WriteByte(clause[i])
 		}
+		return b.String()
 	}
 	fields := strings.Fields(clause)
 	if len(fields) == 0 {
 		return ""
 	}
-	return fields[len(fields)-1]
+	return fields[0]
 }
 
 type issueGroup struct {

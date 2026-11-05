@@ -21,7 +21,7 @@ var (
 	cmdNewTab  = command{Title: "New Tab", Accel: "CmdOrCtrl+T", Keys: "⌘T", Run: func(a *App) {
 		path := "/work"
 		if t := a.tab(); t != nil {
-			path = listPath(t.Router.Path())
+			path = t.Router.Location()
 		}
 		a.addTab(path)
 	}}

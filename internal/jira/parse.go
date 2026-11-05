@@ -68,13 +68,16 @@ func (d *description) UnmarshalJSON(b []byte) error {
 		*d = description(s)
 		return nil
 	}
-	*d = description(adfText(b))
+	*d = description(adfText(b, 0))
 	return nil
 }
 
 // adfText pulls the visible text out of an Atlassian document, for the
 // rare Data Center field that is not wiki text.
-func adfText(b []byte) string {
+func adfText(b []byte, depth int) string {
+	if depth > 32 {
+		return ""
+	}
 	var node struct {
 		Text    string            `json:"text"`
 		Content []json.RawMessage `json:"content"`
@@ -87,7 +90,7 @@ func adfText(b []byte) string {
 		buf.WriteString(node.Text)
 	}
 	for i, raw := range node.Content {
-		part := adfText(raw)
+		part := adfText(raw, depth+1)
 		if part == "" {
 			continue
 		}

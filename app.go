@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -78,7 +79,9 @@ type App struct {
 	formErr                                              string
 	busy                                                 bool
 	dbNotice                                             string
+	connectGen                                           int
 
+	svcMu sync.Mutex
 	names map[string]string
 }
 
@@ -261,19 +264,29 @@ func (a *App) loadSprint(id, page int, force bool) (jira.Page, shelf.Entry) {
 	if page < 1 {
 		page = 1
 	}
-	start := (page - 1) * pageSize
 	c := a.client
-	key := fmt.Sprintf("sprint:%d:issues:%d", id, start)
+	key := fmt.Sprintf("sprint:%d:issues", id)
 	e := a.read(key, freshList, true, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		p, et, notMod, err := c.SprintIssues(ctx, id, start, 100, etag)
-		if err != nil {
-			return shelf.Result{}, err
+		_ = etag
+		var all jira.Page
+		start := 0
+		for n := 0; n < 10; n++ {
+			p, _, _, err := c.SprintIssues(ctx, id, start, 50, "")
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if n == 0 {
+				all.Total = p.Total
+			}
+			all.Issues = append(all.Issues, p.Issues...)
+			start += len(p.Issues)
+			if len(p.Issues) == 0 || (p.Total > 0 && start >= p.Total) || start >= 500 {
+				break
+			}
 		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(p)
-		return shelf.Result{Body: b, ETag: et}, err
+		all.Limit = len(all.Issues)
+		b, err := json.Marshal(all)
+		return shelf.Result{Body: b}, err
 	})
 	p := decodePage(e)
 	a.take(key, e, p.Issues)
@@ -368,9 +381,12 @@ func decodePage(e shelf.Entry) jira.Page {
 }
 
 func (a *App) swap(client *jira.Client, file string) {
-	if a.shelf != nil {
-		a.shelf.Close()
+	if old := a.shelf; old != nil {
 		a.shelf = nil
+		old.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = old.Settle(ctx)
+		cancel()
 	}
 	if a.db != nil {
 		_ = a.db.Close()
@@ -402,11 +418,26 @@ func (a *App) swap(client *jira.Client, file string) {
 	}
 	a.shelf = shelf.New(store, shelf.Options{
 		Lanes:    n,
-		OnUpdate: func(string, bool) { a.services.Invalidate() },
+		OnUpdate: func(string, bool) { a.invalidate() },
 	})
-	if a.sample && client.SampleRT != nil && a.slow {
+	if a.sample && client != nil && client.SampleRT != nil && a.slow {
 		client.SampleRT.SetDelay(800 * time.Millisecond)
 	}
+	a.loadMyself(false)
+	a.loadServer(false)
+}
+
+func (a *App) setServices(s ui.Services) {
+	a.svcMu.Lock()
+	a.services = s
+	a.svcMu.Unlock()
+}
+
+func (a *App) invalidate() {
+	a.svcMu.Lock()
+	s := a.services
+	a.svcMu.Unlock()
+	s.Invalidate()
 }
 
 func (a *App) useSample() { a.swap(jira.SampleClient(), "cache-sample.db") }
@@ -471,7 +502,7 @@ func (a *App) load() {
 	}
 	a.sideHidden = s.SideHidden
 	a.recent = s.Recent
-	a.secret = a.loadSecret()
+	a.secret = strings.TrimSpace(a.loadSecret())
 	applyAppearance(a.appearance)
 	if s.Sample || a.baseURL == "" {
 		a.useSample()
@@ -494,6 +525,7 @@ func (a *App) load() {
 			a.active = s.Active
 		}
 	}
+	a.save()
 }
 
 func (a *App) nextID() string {
@@ -531,23 +563,25 @@ func (a *App) loadSecret() string {
 	if errors.Is(err, errors.ErrUnsupported) {
 		raw, err := os.ReadFile(filepath.Join(a.dataDir, "secret"))
 		if err == nil {
-			return string(raw)
+			return strings.TrimSpace(string(raw))
 		}
 	}
 	return ""
 }
 
-func (a *App) saveSecret(secret string) {
+func (a *App) saveSecret(secret string) error {
+	secret = strings.TrimSpace(secret)
 	a.secret = secret
 	err := mygo.Secrets.Set("site-secret", []byte(secret))
 	if err == nil {
 		_ = os.Remove(filepath.Join(a.dataDir, "secret"))
-		return
+		return nil
 	}
 	if errors.Is(err, errors.ErrUnsupported) && a.dataDir != "" {
 		_ = os.MkdirAll(a.dataDir, 0o700)
-		_ = os.WriteFile(filepath.Join(a.dataDir, "secret"), []byte(secret), 0o600)
+		return os.WriteFile(filepath.Join(a.dataDir, "secret"), []byte(secret), 0o600)
 	}
+	return err
 }
 
 func (a *App) forgetSecret() {
@@ -580,6 +614,10 @@ func (a *App) addTab(path string) *Tab {
 
 func (a *App) closeTab(t *Tab) {
 	if len(a.tabs) == 1 {
+		if a.tabs[0] == t {
+			a.tabs[0].Router.Replace("/work")
+			a.save()
+		}
 		return
 	}
 	for i, tab := range a.tabs {
@@ -752,6 +790,8 @@ func (a *App) connect() {
 		secret = a.secret
 	}
 	lanes := a.draftLanes
+	a.connectGen++
+	gen := a.connectGen
 	go func() {
 		client, err := jira.New(base, auth, user, secret, ca)
 		var me jira.User
@@ -766,15 +806,21 @@ func (a *App) connect() {
 		}
 		a.ui(func() {
 			a.busy = false
+			if gen != a.connectGen {
+				return
+			}
 			if err != nil {
 				a.formErr = explain(err)
+				return
+			}
+			if err := a.saveSecret(secret); err != nil {
+				a.formErr = "Couldn't save the token: " + err.Error()
 				return
 			}
 			a.baseURL, a.auth, a.user, a.caFile = base, auth, user, ca
 			if lanes >= 1 && lanes <= 8 {
 				a.lanes = lanes
 			}
-			a.saveSecret(secret)
 			a.me, a.srv = me, srv
 			a.formErr = ""
 			a.swap(client, siteFile(base))
@@ -790,6 +836,9 @@ func (a *App) connect() {
 }
 
 func (a *App) disconnect() {
+	a.connectGen++
+	a.busy = false
+	a.drafting = false
 	a.baseURL, a.user, a.caFile = "", "", ""
 	a.forgetSecret()
 	a.me, a.srv = jira.User{}, jira.Server{}

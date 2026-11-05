@@ -136,6 +136,9 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 }
 
 func (a *App) knownBoards() []int {
+	if a.shelf == nil {
+		return nil
+	}
 	e := a.shelf.Peek("boards")
 	if len(e.Body) == 0 {
 		return nil
@@ -192,9 +195,13 @@ func groupIssues(issues []jira.Issue) []column {
 		seen[n] = true
 	}
 	for _, iss := range issues {
-		if iss.Status != "" && !seen[iss.Status] {
-			seen[iss.Status] = true
-			names = append(names, iss.Status)
+		name := iss.Status
+		if name == "" {
+			name = "No status"
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
 		}
 	}
 	cols := make([]column, len(names))
@@ -202,8 +209,12 @@ func groupIssues(issues []jira.Issue) []column {
 		cols[i] = column{name: n}
 	}
 	for _, iss := range issues {
+		name := iss.Status
+		if name == "" {
+			name = "No status"
+		}
 		for i := range cols {
-			if cols[i].name == iss.Status {
+			if cols[i].name == name {
 				cols[i].issues = append(cols[i].issues, iss)
 				cols[i].category = iss.StatusCategory
 				break

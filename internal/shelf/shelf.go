@@ -9,6 +9,8 @@ package shelf
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -64,6 +66,8 @@ type Shelf struct {
 	mu       sync.Mutex
 	mem      map[string]*record
 	inflight map[string]*flight
+	again    map[string]bool
+	closed   bool
 	root     context.Context
 	cancel   context.CancelFunc
 }
@@ -73,6 +77,7 @@ type record struct {
 	etag    string
 	fetched time.Time
 	rev     int
+	seq     int
 	err     error
 	tried   time.Time
 }
@@ -103,6 +108,7 @@ func New(store Store, opt Options) *Shelf {
 		gate:     newGate(opt.Lanes),
 		mem:      map[string]*record{},
 		inflight: map[string]*flight{},
+		again:    map[string]bool{},
 		root:     ctx,
 		cancel:   cancel,
 	}
@@ -112,8 +118,14 @@ func New(store Store, opt Options) *Shelf {
 // use finishes; the new limit applies to the next ones.
 func (s *Shelf) SetLanes(n int) { s.gate.set(n) }
 
-// Close cancels refreshes still running.
-func (s *Shelf) Close() { s.cancel() }
+// Close cancels refreshes still running. Saves already in flight finish
+// and write the newest body, not a copy captured earlier.
+func (s *Shelf) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.cancel()
+}
 
 // Read returns the stored body and starts a refresh when it is missing,
 // older than freshFor, or force is set. It does not wait for the network.
@@ -128,6 +140,9 @@ func (s *Shelf) Read(ctx context.Context, key string, freshFor time.Duration, fo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, busy := s.inflight[key]; busy {
+		if force {
+			s.again[key] = true
+		}
 		e.Refreshing = true
 		return e
 	}
@@ -186,17 +201,16 @@ func (s *Shelf) Seed(key string, body []byte) {
 		s.mem[key] = live
 	}
 	live.body = append([]byte(nil), body...)
+	live.etag = ""
+	live.fetched = time.Time{}
+	live.err = nil
 	if live.rev == 0 {
 		live.rev = 1
 	}
-	saved := append([]byte(nil), live.body...)
+	live.seq++
 	s.mu.Unlock()
-	if s.store != nil {
-		_ = s.store.Save(key, saved, time.Time{}, "")
-	}
-	if s.onUp != nil {
-		s.onUp(key, true)
-	}
+	s.flush(key)
+	s.notify(key, true)
 }
 
 // Settle waits until no refresh is running.
@@ -226,21 +240,49 @@ func (s *Shelf) run(caller context.Context, key, etag string, f *flight, fetch F
 	defer stop()
 	defer cancel()
 	defer close(f.done)
-
-	changed := false
-	if err := s.gate.acquire(ctx, f.foreground); err != nil {
-		s.finish(key, Result{}, err)
-		if s.onUp != nil {
-			s.onUp(key, false)
+	defer func() {
+		if r := recover(); r != nil {
+			s.finish(key, Result{}, fmt.Errorf("fetch panicked: %v", r))
+			s.flush(key)
 		}
+	}()
+
+	var err error
+	if err = s.gate.acquire(ctx, f.foreground); err != nil {
+		s.finish(key, Result{}, err)
+		s.after(key, f, fetch, err, false)
 		return
 	}
 	defer s.gate.release(f.foreground)
 	res, err := fetch(ctx, etag)
-	changed = s.finish(key, res, err)
-	if s.onUp != nil {
-		s.onUp(key, changed)
+	changed := s.finish(key, res, err)
+	s.flush(key)
+	s.after(key, f, fetch, err, changed)
+}
+
+func (s *Shelf) after(key string, f *flight, fetch Fetch, err error, changed bool) {
+	s.mu.Lock()
+	retry := s.again[key] && err != nil
+	delete(s.again, key)
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		s.notify(key, changed)
 	}
+	if retry && !closed {
+		s.Read(context.Background(), key, 0, true, f.foreground, fetch)
+	}
+}
+
+func (s *Shelf) notify(key string, changed bool) {
+	s.mu.Lock()
+	closed := s.closed
+	fn := s.onUp
+	s.mu.Unlock()
+	if closed || fn == nil {
+		return
+	}
+	fn(key, changed)
 }
 
 func (s *Shelf) finish(key string, res Result, err error) bool {
@@ -255,45 +297,77 @@ func (s *Shelf) finish(key string, res Result, err error) bool {
 	}
 	if err != nil {
 		rec.err = err
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			rec.tried = now
+		} else {
+			rec.tried = time.Time{}
+		}
+		rec.seq++
 		return false
 	}
 	if res.NotModified {
+		if rec.fetched.IsZero() {
+			rec.etag = ""
+			rec.err = nil
+			rec.seq++
+			return true
+		}
 		rec.fetched = now
 		rec.err = nil
 		if res.ETag != "" {
 			rec.etag = res.ETag
 		}
-		s.saveLocked(key, rec)
+		rec.seq++
 		return false
 	}
-	if bytes.Equal(rec.body, res.Body) {
+	if len(res.Body) == 0 && len(rec.body) > 0 {
 		rec.fetched = now
 		rec.err = nil
-		if res.ETag != "" {
-			rec.etag = res.ETag
-		}
-		s.saveLocked(key, rec)
-		return false
-	}
-	rec.body = append([]byte(nil), res.Body...)
-	if res.ETag != "" {
 		rec.etag = res.ETag
+		rec.seq++
+		return false
 	}
+	same := bytes.Equal(rec.body, res.Body)
+	if !same {
+		rec.body = append([]byte(nil), res.Body...)
+		rec.rev++
+		if rec.rev == 0 {
+			rec.rev = 1
+		}
+	}
+	rec.etag = res.ETag
 	rec.fetched = now
 	rec.err = nil
-	rec.rev++
-	if rec.rev == 0 {
-		rec.rev = 1
-	}
-	s.saveLocked(key, rec)
-	return true
+	rec.seq++
+	return !same
 }
 
-func (s *Shelf) saveLocked(key string, rec *record) {
-	if s.store == nil || len(rec.body) == 0 {
-		return
+// flush writes the newest body for key. A save that was holding an older
+// copy sees the sequence move and writes again, so it cannot be the last
+// thing on disk.
+func (s *Shelf) flush(key string) {
+	for {
+		s.mu.Lock()
+		rec := s.mem[key]
+		if rec == nil || len(rec.body) == 0 {
+			s.mu.Unlock()
+			return
+		}
+		body := append([]byte(nil), rec.body...)
+		fetched, etag, seq := rec.fetched, rec.etag, rec.seq
+		store := s.store
+		s.mu.Unlock()
+		if store != nil {
+			_ = store.Save(key, body, fetched, etag)
+		}
+		s.mu.Lock()
+		rec = s.mem[key]
+		stale := rec != nil && rec.seq != seq
+		s.mu.Unlock()
+		if !stale {
+			return
+		}
 	}
-	_ = s.store.Save(key, append([]byte(nil), rec.body...), rec.fetched, rec.etag)
 }
 
 func (s *Shelf) snapshot(key string) (record, bool) {

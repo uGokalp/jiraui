@@ -89,6 +89,7 @@ func (c *Catalog) Upsert(issues []jira.Issue) {
 	}
 	var changed []Item
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, iss := range issues {
 		if iss.Key == "" {
 			continue
@@ -103,10 +104,8 @@ func (c *Catalog) Upsert(issues []jira.Issue) {
 		c.items[iss.Key] = it
 		changed = append(changed, it)
 	}
-	save := c.save
-	c.mu.Unlock()
-	if save != nil && len(changed) > 0 {
-		_ = save(changed)
+	if c.save != nil && len(changed) > 0 {
+		_ = c.save(changed)
 	}
 }
 

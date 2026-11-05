@@ -215,6 +215,114 @@ func TestSeedDoesNotClobber(t *testing.T) {
 	}
 }
 
+type holdStore struct {
+	Mem
+	mu      sync.Mutex
+	entered chan struct{}
+	hold    chan struct{}
+	once    bool
+}
+
+func (s *holdStore) Save(key string, body []byte, fetched time.Time, etag string) error {
+	s.mu.Lock()
+	first := !s.once
+	if first {
+		s.once = true
+	}
+	s.mu.Unlock()
+	if first {
+		s.entered <- struct{}{}
+		<-s.hold
+	}
+	return s.Mem.Save(key, body, fetched, etag)
+}
+
+func TestSeedSaveCannotClobberNewerDetail(t *testing.T) {
+	st := &holdStore{Mem: *NewMem(), entered: make(chan struct{}), hold: make(chan struct{})}
+	s := New(&st.Mem, Options{Lanes: 2})
+	// Use the hold store as the shelf store.
+	s.store = st
+	t.Cleanup(s.Close)
+	done := make(chan struct{})
+	go func() {
+		s.Seed("issue:1", []byte("list"))
+		close(done)
+	}()
+	<-st.entered
+	s.Read(context.Background(), "issue:1", 0, true, true, func(context.Context, string) (Result, error) {
+		return Result{Body: []byte("detail"), ETag: "det"}, nil
+	})
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	close(st.hold)
+	<-done
+	body, fetched, etag, ok, err := st.Load("issue:1")
+	if err != nil || !ok || string(body) != "detail" || etag != "det" || fetched.IsZero() {
+		t.Fatalf("disk %q etag %q fetched zero %v ok %v err %v", body, etag, fetched.IsZero(), ok, err)
+	}
+}
+
+func TestForceRetriesAfterInFlightError(t *testing.T) {
+	s := New(NewMem(), Options{Lanes: 2, Backoff: time.Minute})
+	t.Cleanup(s.Close)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var n atomic.Int32
+	fetch := func(context.Context, string) (Result, error) {
+		if n.Add(1) == 1 {
+			close(started)
+			<-release
+			return Result{}, errors.New("down")
+		}
+		return Result{Body: []byte("ok"), ETag: "e"}, nil
+	}
+	s.Read(context.Background(), "k", 0, false, false, fetch)
+	<-started
+	s.Read(context.Background(), "k", 0, true, true, fetch)
+	close(release)
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() < 2 || string(s.Peek("k").Body) != "ok" {
+		t.Fatalf("fetches %d body %q", n.Load(), s.Peek("k").Body)
+	}
+}
+
+func TestEmptyETagClearsValidator(t *testing.T) {
+	mem := NewMem()
+	_ = mem.Save("k", []byte("old"), time.Now().Add(-time.Hour), "e1")
+	s := New(mem, Options{Lanes: 1})
+	t.Cleanup(s.Close)
+	s.Read(context.Background(), "k", 0, true, true, func(context.Context, string) (Result, error) {
+		return Result{Body: []byte("new"), ETag: ""}, nil
+	})
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, _, etag, _, _ := mem.Load("k")
+	if etag != "" || string(s.Peek("k").Body) != "new" {
+		t.Fatalf("etag %q body %q", etag, s.Peek("k").Body)
+	}
+}
+
+func TestEmptyBodyDoesNotHideStoredIssue(t *testing.T) {
+	mem := NewMem()
+	_ = mem.Save("k", []byte("kept"), time.Now().Add(-time.Hour), "e")
+	s := New(mem, Options{Lanes: 1})
+	t.Cleanup(s.Close)
+	s.Read(context.Background(), "k", 0, true, true, func(context.Context, string) (Result, error) {
+		return Result{Body: nil, ETag: "e2"}, nil
+	})
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	body, _, _, _, _ := mem.Load("k")
+	if string(s.Peek("k").Body) != "kept" || string(body) != "kept" {
+		t.Fatalf("mem %q disk %q", s.Peek("k").Body, body)
+	}
+}
+
 func TestReloadFromStore(t *testing.T) {
 	mem := NewMem()
 	first := New(mem, Options{Lanes: 2})

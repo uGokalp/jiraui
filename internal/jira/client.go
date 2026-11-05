@@ -54,12 +54,23 @@ func New(base, auth, user, secret, caFile string) (*Client, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, errors.New("the site address needs a host, like https://jira.example.com")
 	}
+	// A browser address such as /browse/PLAT-1 is the site people paste.
+	// The API lives at the origin, plus a context path if there is one.
+	path := u.Path
+	for _, cut := range []string{"/browse/", "/rest/", "/secure/", "/projects/", "/issues/"} {
+		if i := strings.Index(path, cut); i >= 0 {
+			path = path[:i]
+		}
+	}
+	u.Path = strings.TrimRight(path, "/")
+	u.RawQuery, u.Fragment = "", ""
+	base = strings.TrimRight(u.String(), "/")
 	transport, err := transport(caFile)
 	if err != nil {
 		return nil, err
 	}
 	return &Client{
-		Base: base, Auth: auth, User: user, Secret: secret,
+		Base: base, Auth: auth, User: user, Secret: strings.TrimSpace(secret),
 		HTTP: &http.Client{Timeout: 60 * time.Second, Transport: transport},
 	}, nil
 }
@@ -130,7 +141,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, etag string
 		req.Header.Set("If-None-Match", etag)
 	}
 	switch {
-	case c.Auth == "basic":
+	case strings.EqualFold(c.Auth, "basic"):
 		req.SetBasicAuth(c.User, c.Secret)
 	case c.Secret != "":
 		req.Header.Set("Authorization", "Bearer "+c.Secret)
@@ -151,13 +162,17 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, etag string
 		}
 		return fetched{etag: et, code: resp.StatusCode}, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return fetched{}, err
-	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	_, _ = io.Copy(io.Discard, resp.Body)
 	out := fetched{body: body, etag: resp.Header.Get("ETag"), code: resp.StatusCode}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	if resp.StatusCode == http.StatusUnauthorized {
 		return out, fmt.Errorf("%w (%s)", ErrUnauthorized, snippet(body))
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return out, fmt.Errorf("jira: forbidden: %s", snippet(body))
+	}
+	if readErr != nil {
+		return out, readErr
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return out, fmt.Errorf("%w", ErrNotFound)
@@ -165,10 +180,17 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, etag string
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return out, fmt.Errorf("jira: %s %s", resp.Status, snippet(body))
 	}
-	if html := bytes.TrimSpace(body); len(html) > 0 && html[0] == '<' {
+	if looksLikeHTML(body) || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		return out, HTMLError
 	}
 	return out, nil
+}
+
+func looksLikeHTML(body []byte) bool {
+	b := bytes.TrimSpace(body)
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+	b = bytes.TrimSpace(b)
+	return len(b) > 0 && b[0] == '<'
 }
 
 func snippet(body []byte) string {
@@ -205,6 +227,9 @@ func (c *Client) Search(ctx context.Context, jql string, start, limit int, etag 
 }
 
 func (c *Client) Issue(ctx context.Context, key, etag string) (Issue, string, bool, error) {
+	if key == "" || key == "." || key == ".." || strings.ContainsAny(key, "/\\?#") {
+		return Issue{}, "", false, ErrNotFound
+	}
 	q := url.Values{}
 	q.Set("fields", fields)
 	res, err := c.get(ctx, apiRoot+"/issue/"+url.PathEscape(key), q, etag)

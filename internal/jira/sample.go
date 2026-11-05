@@ -272,10 +272,7 @@ func formatTime(t time.Time) string {
 }
 
 func matchJQL(jql string) []Issue {
-	jql = strings.TrimSpace(jql)
-	if i := strings.Index(strings.ToLower(jql), "order by"); i >= 0 {
-		jql = jql[:i]
-	}
+	jql = strings.TrimSpace(stripOrderQuoted(jql))
 	clauses := splitAND(jql)
 	var out []Issue
 	for _, s := range sampleSeeds() {
@@ -288,41 +285,110 @@ func matchJQL(jql string) []Issue {
 
 func matchClauses(s seed, clauses []string) bool {
 	for _, c := range clauses {
-		c = strings.TrimSpace(c)
-		if c == "" {
+		field, op, val, ok := parseClause(c)
+		if !ok {
 			continue
 		}
-		low := strings.ToLower(c)
-		switch {
-		case strings.Contains(low, "assignee = currentuser()"):
-			if s.Assignee != "mchen" {
+		switch field {
+		case "assignee":
+			if op != "=" {
 				return false
 			}
-		case strings.Contains(low, "resolution = unresolved"):
-			if s.StatusCategory == "done" {
+			if strings.EqualFold(val, "currentUser()") {
+				if s.Assignee != "mchen" {
+					return false
+				}
+			} else if !strings.EqualFold(s.Assignee, val) {
 				return false
 			}
-		case strings.HasPrefix(low, "project"):
-			if !strings.EqualFold(s.ProjectKey, quoted(c)) && !strings.Contains(low, strings.ToLower(s.ProjectKey)) {
+		case "resolution":
+			if op == "=" && strings.EqualFold(val, "unresolved") && s.StatusCategory == "done" {
 				return false
 			}
-		case strings.HasPrefix(low, "issuetype") || strings.HasPrefix(low, "type"):
-			if !strings.EqualFold(s.Type, quoted(c)) {
+		case "project":
+			if op == "=" && !strings.EqualFold(s.ProjectKey, val) {
 				return false
 			}
-		case strings.HasPrefix(low, "status"):
-			if !strings.EqualFold(s.Status, quoted(c)) {
+			if op == "!=" && strings.EqualFold(s.ProjectKey, val) {
 				return false
 			}
-		case strings.Contains(low, "text ~"):
-			q := strings.ToLower(quoted(c))
+		case "issuetype", "type":
+			if op == "=" && !strings.EqualFold(s.Type, val) {
+				return false
+			}
+		case "status":
+			if op == "=" && !strings.EqualFold(s.Status, val) {
+				return false
+			}
+		case "text":
+			if op != "~" {
+				return false
+			}
 			blob := strings.ToLower(s.Key + " " + s.Summary + " " + s.Description)
-			if q == "" || !strings.Contains(blob, q) {
+			if val == "" || !strings.Contains(blob, strings.ToLower(val)) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func parseClause(clause string) (field, op, val string, ok bool) {
+	clause = strings.TrimSpace(clause)
+	if clause == "" {
+		return "", "", "", false
+	}
+	parts := strings.Fields(clause)
+	if len(parts) < 3 {
+		return "", "", "", false
+	}
+	field = strings.ToLower(parts[0])
+	op = parts[1]
+	if op != "=" && op != "!=" && op != "~" {
+		return "", "", "", false
+	}
+	rest := strings.TrimSpace(clause[len(parts[0]):])
+	rest = strings.TrimSpace(rest[len(op):])
+	val = unescapeQuoted(rest)
+	return field, op, val, true
+}
+
+func unescapeQuoted(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 || s[0] != '"' {
+		return s
+	}
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			b.WriteByte(s[i+1])
+			i++
+			continue
+		}
+		if s[i] == '"' {
+			break
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func stripOrderQuoted(jql string) string {
+	q := false
+	low := strings.ToLower(jql)
+	for i := 0; i < len(jql); i++ {
+		if jql[i] == '\\' && q && i+1 < len(jql) {
+			i++
+			continue
+		}
+		if jql[i] == '"' {
+			q = !q
+		}
+		if !q && i+8 <= len(jql) && low[i:i+8] == "order by" {
+			return jql[:i]
+		}
+	}
+	return jql
 }
 
 func splitAND(s string) []string {
@@ -345,20 +411,6 @@ func splitAND(s string) []string {
 		parts = append(parts, b.String())
 	}
 	return parts
-}
-
-func quoted(clause string) string {
-	if i := strings.IndexByte(clause, '"'); i >= 0 {
-		rest := clause[i+1:]
-		if j := strings.IndexByte(rest, '"'); j >= 0 {
-			return rest[:j]
-		}
-	}
-	fields := strings.Fields(clause)
-	if len(fields) == 0 {
-		return ""
-	}
-	return fields[len(fields)-1]
 }
 
 // SampleClient is the in-process site, signed in as Mira Chen.

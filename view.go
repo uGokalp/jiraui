@@ -13,10 +13,7 @@ const (
 )
 
 func (a *App) view(c *ui.Context) {
-	a.services = c.Services()
-	if t := a.tab(); t == nil || t.Router.Path() != "/settings" {
-		a.drafting = false
-	}
+	a.setServices(c.Services())
 	k := colorsOf(c)
 	a.shortcuts(c)
 	if c.Vibrancy() {
@@ -62,7 +59,7 @@ func (a *App) titleBar(c *ui.Context, k *colors) {
 			if iconButton(c, k, "plus", "New Tab", 30, 16).Tooltip("New Tab  ⌘T").Clicked() {
 				cur := "/work"
 				if t := a.tab(); t != nil {
-					cur = listPath(t.Router.Path())
+					cur = t.Router.Location()
 				}
 				a.addTab(cur)
 			}
