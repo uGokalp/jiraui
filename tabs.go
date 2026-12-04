@@ -9,7 +9,10 @@ import (
 const tabH = 28
 
 func (a *App) tabStrip(c *ui.Context, k *colors) {
-	tabs := append([]*Tab(nil), a.tabs...)
+	tabs := a.tabs
+	if len(tabs) > 1 {
+		tabs = append([]*Tab(nil), a.tabs...)
+	}
 	track := ui.Row(c).Grow(1).MinWidth(80).Height(tabH + 6).Padding(3).Radius((tabH + 6) / 2).
 		Background(k.track).AlignItems(ui.Center).ClipX().
 		DragWindow().Role(ui.RoleTabList).Label("Tabs")

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -42,5 +43,30 @@ func TestUpsertSkipsUnchanged(t *testing.T) {
 	}
 	if c.Len() != 1 {
 		t.Fatal(c.Len())
+	}
+	if c.Version() != 1 {
+		t.Fatalf("version %d, want 1", c.Version())
+	}
+}
+
+func TestSearchLargeMatchesExactOrder(t *testing.T) {
+	c := New(nil, nil)
+	issues := make([]jira.Issue, 300)
+	for i := range issues {
+		issues[i] = jira.Issue{
+			Key:      fmt.Sprintf("PLAT-%d", 100+i),
+			Summary:  fmt.Sprintf("Ledger export task %d", i),
+			Assignee: "mchen",
+			Updated:  time.Unix(int64(i), 0),
+		}
+	}
+	c.Upsert(issues)
+	got := c.Search("ldgr", 8)
+	if len(got) != 8 || got[0].Key != "PLAT-399" || got[7].Key != "PLAT-392" {
+		t.Fatalf("newest fuzzy %v", got)
+	}
+	exact := c.Search("PLAT-105", 5)
+	if len(exact) == 0 || exact[0].Key != "PLAT-105" {
+		t.Fatalf("exact key %v", exact)
 	}
 }

@@ -340,3 +340,101 @@ func TestReloadFromStore(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+type batchPreloadMem struct {
+	Mem
+	batchCalls atomic.Int32
+	loadCalls  atomic.Int32
+}
+
+func (m *batchPreloadMem) Load(key string) ([]byte, time.Time, string, bool, error) {
+	m.loadCalls.Add(1)
+	return m.Mem.Load(key)
+}
+
+func (m *batchPreloadMem) SaveBatch(entries []StoredEntry) error {
+	m.batchCalls.Add(1)
+	for _, it := range entries {
+		if err := m.Mem.Save(it.Key, it.Body, it.Fetched, it.ETag); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *batchPreloadMem) LoadAll(limit int) ([]StoredEntry, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]StoredEntry, 0, len(m.m))
+	for k, r := range m.m {
+		out = append(out, StoredEntry{
+			Key:     k,
+			Body:    append([]byte(nil), r.body...),
+			Fetched: r.fetched,
+			ETag:    r.etag,
+		})
+	}
+	return out, true, nil
+}
+
+func TestSeedBatchAndPreload(t *testing.T) {
+	st := &batchPreloadMem{Mem: *NewMem()}
+	s := New(st, Options{Lanes: 2})
+	t.Cleanup(s.Close)
+
+	s.SeedBatch([]StoredEntry{
+		{Key: "issue:A", Body: []byte("a")},
+		{Key: "issue:B", Body: []byte("b")},
+	})
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st.batchCalls.Load() != 1 {
+		t.Fatalf("batchCalls %d, want 1", st.batchCalls.Load())
+	}
+	if !s.Has("issue:A") || !s.Has("issue:B") || s.Has("issue:MISSING") {
+		t.Fatal("Has mismatch")
+	}
+
+	// Preload on a fresh Shelf should avoid any per-key Load calls.
+	st.loadCalls.Store(0)
+	s2 := New(st, Options{Lanes: 2})
+	t.Cleanup(s2.Close)
+	if string(s2.Peek("issue:A").Body) != "a" || len(s2.Peek("issue:NOPE").Body) != 0 {
+		t.Fatal("preload peek mismatch")
+	}
+	if st.loadCalls.Load() != 0 {
+		t.Fatalf("loadCalls %d, want 0 after complete preload", st.loadCalls.Load())
+	}
+}
+
+func TestFastReadAndPrefetch(t *testing.T) {
+	s := New(NewMem(), Options{Lanes: 2})
+	t.Cleanup(s.Close)
+	if _, ok := s.FastRead("k", time.Minute); ok {
+		t.Fatal("expected miss on empty shelf")
+	}
+	var hits atomic.Int32
+	fetch := func(context.Context, string) (Result, error) {
+		hits.Add(1)
+		return Result{Body: []byte("v"), ETag: "e"}, nil
+	}
+	s.Prefetch(context.Background(), "k", time.Minute, fetch)
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := s.FastRead("k", time.Minute)
+	if !ok || string(e.Body) != "v" || !e.Fresh {
+		t.Fatalf("FastRead %+v ok %v", e, ok)
+	}
+	if s.NeedsPrefetch("k", time.Minute) {
+		t.Fatal("fresh key should not need prefetch")
+	}
+	s.Prefetch(context.Background(), "k", time.Minute, fetch)
+	if err := s.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits %d, want 1", hits.Load())
+	}
+}

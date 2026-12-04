@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -87,7 +88,7 @@ func textResponse(req *http.Request, code int, body []byte, etag string) *http.R
 		StatusCode: code,
 		Status:     fmt.Sprintf("%d %s", code, http.StatusText(code)),
 		Header:     h,
-		Body:       io.NopCloser(strings.NewReader(string(body))),
+		Body:       io.NopCloser(bytes.NewReader(body)),
 		Request:    req,
 	}
 }
@@ -148,11 +149,9 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 }
 
 func sampleIssue(key string) ([]byte, int, error) {
-	for _, s := range sampleSeeds() {
-		if strings.EqualFold(s.Key, key) {
-			b, err := marshalIssue(s.Issue)
-			return b, http.StatusOK, err
-		}
+	if s, ok := sampleSeedByKey(key); ok {
+		b, err := marshalIssue(s.Issue)
+		return b, http.StatusOK, err
 	}
 	return nil, http.StatusNotFound, nil
 }
@@ -206,6 +205,69 @@ func sampleSprints(board string) ([]byte, int, error) {
 	return b, http.StatusOK, err
 }
 
+type samplePageWire struct {
+	StartAt    int               `json:"startAt"`
+	MaxResults int               `json:"maxResults"`
+	Total      int               `json:"total"`
+	Issues     []json.RawMessage `json:"issues"`
+}
+
+type sampleNamed struct {
+	Name string `json:"name"`
+}
+
+type sampleStatusCat struct {
+	Key string `json:"key"`
+}
+
+type sampleStatus struct {
+	Name           string          `json:"name"`
+	StatusCategory sampleStatusCat `json:"statusCategory"`
+}
+
+type sampleProject struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type sampleUser struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+}
+
+type sampleComment struct {
+	ID      string     `json:"id"`
+	Body    string     `json:"body"`
+	Created string     `json:"created"`
+	Author  sampleUser `json:"author"`
+}
+
+type sampleCommentList struct {
+	Comments []sampleComment `json:"comments"`
+	Total    int             `json:"total"`
+}
+
+type sampleFields struct {
+	Summary     string            `json:"summary"`
+	Description string            `json:"description"`
+	IssueType   sampleNamed       `json:"issuetype"`
+	Status      sampleStatus      `json:"status"`
+	Priority    sampleNamed       `json:"priority"`
+	Project     sampleProject     `json:"project"`
+	Labels      []string          `json:"labels"`
+	Created     string            `json:"created"`
+	Updated     string            `json:"updated"`
+	Comment     sampleCommentList `json:"comment"`
+	Reporter    sampleUser        `json:"reporter"`
+	Assignee    *sampleUser       `json:"assignee,omitempty"`
+}
+
+type sampleIssueWire struct {
+	ID     string       `json:"id"`
+	Key    string       `json:"key"`
+	Fields sampleFields `json:"fields"`
+}
+
 func marshalPage(issues []Issue, start, limit int) ([]byte, int, error) {
 	if start < 0 {
 		start = 0
@@ -225,43 +287,43 @@ func marshalPage(issues []Issue, start, limit int) ([]byte, int, error) {
 		}
 		raw = append(raw, b)
 	}
-	b, err := json.Marshal(map[string]any{
-		"startAt": start, "maxResults": limit, "total": len(issues), "issues": raw,
+	b, err := json.Marshal(samplePageWire{
+		StartAt: start, MaxResults: limit, Total: len(issues), Issues: raw,
 	})
 	return b, http.StatusOK, err
 }
 
 func marshalIssue(iss Issue) ([]byte, error) {
-	comments := make([]any, 0, len(iss.Comments))
+	comments := make([]sampleComment, 0, len(iss.Comments))
 	for _, c := range iss.Comments {
-		comments = append(comments, map[string]any{
-			"id": c.ID, "body": c.Body, "created": formatTime(c.Created),
-			"author": map[string]string{"displayName": c.Author, "name": c.Author},
+		comments = append(comments, sampleComment{
+			ID:      c.ID,
+			Body:    c.Body,
+			Created: formatTime(c.Created),
+			Author:  sampleUser{DisplayName: c.Author, Name: c.Author},
 		})
 	}
-	fields := map[string]any{
-		"summary":     iss.Summary,
-		"description": iss.Description,
-		"issuetype":   map[string]string{"name": iss.Type},
-		"status": map[string]any{
-			"name":           iss.Status,
-			"statusCategory": map[string]string{"key": iss.StatusCategory},
-		},
-		"priority": map[string]string{"name": iss.Priority},
-		"project":  map[string]string{"key": iss.ProjectKey, "name": iss.ProjectName},
-		"labels":   iss.Labels,
-		"created":  formatTime(iss.Created),
-		"updated":  formatTime(iss.Updated),
-		"comment":  map[string]any{"comments": comments, "total": iss.CommentTotal},
-		"reporter": map[string]string{"displayName": iss.Reporter, "name": "oblake"},
+	labels := iss.Labels
+	if labels == nil {
+		labels = []string{}
+	}
+	f := sampleFields{
+		Summary:     iss.Summary,
+		Description: iss.Description,
+		IssueType:   sampleNamed{Name: iss.Type},
+		Status:      sampleStatus{Name: iss.Status, StatusCategory: sampleStatusCat{Key: iss.StatusCategory}},
+		Priority:    sampleNamed{Name: iss.Priority},
+		Project:     sampleProject{Key: iss.ProjectKey, Name: iss.ProjectName},
+		Labels:      labels,
+		Created:     formatTime(iss.Created),
+		Updated:     formatTime(iss.Updated),
+		Comment:     sampleCommentList{Comments: comments, Total: iss.CommentTotal},
+		Reporter:    sampleUser{DisplayName: iss.Reporter, Name: "oblake"},
 	}
 	if iss.Assignee != "" {
-		fields["assignee"] = map[string]string{"name": iss.Assignee, "displayName": iss.AssigneeName}
+		f.Assignee = &sampleUser{Name: iss.Assignee, DisplayName: iss.AssigneeName}
 	}
-	if iss.Labels == nil {
-		fields["labels"] = []string{}
-	}
-	return json.Marshal(map[string]any{"id": iss.ID, "key": iss.Key, "fields": fields})
+	return json.Marshal(sampleIssueWire{ID: iss.ID, Key: iss.Key, Fields: f})
 }
 
 func formatTime(t time.Time) string {

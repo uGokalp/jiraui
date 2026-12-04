@@ -1,12 +1,9 @@
 package main
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-
-	"kite/internal/jira"
 )
 
 func (a *App) sidebar(c *ui.Context, k *colors) {
@@ -21,18 +18,18 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 				ui.SidebarItem(c, "/work", icon("inbox"), "Your work")
 				ui.SidebarItem(c, "/recent", icon("clock"), "Recent")
 			})
-			projects, _ := a.projects(false)
+			cp, _ := a.projectsCached(false)
 			ui.SidebarSection(c, "Projects", &a.projectsOpen, func() {
-				for _, p := range projects {
-					ui.SidebarItem(c.Key(p.Key), "/project/"+p.Key, icon("folder"), p.Name)
+				for i, p := range cp.list {
+					ui.SidebarItem(c.Key(p.Key), cp.paths[i], icon("folder"), p.Name)
 				}
 			})
 			a.sprintSection(c)
-			filters, _ := a.filters(false)
-			if len(filters) > 0 {
+			cf, _ := a.filtersCached(false)
+			if len(cf.list) > 0 {
 				ui.SidebarSection(c, "Filters", &a.filtersOpen, func() {
-					for _, f := range filters {
-						ui.SidebarItem(c.Key("f"+f.ID), "/search?jql="+urlQuery(f.JQL), icon("bookmark"), f.Name)
+					for i, f := range cf.list {
+						ui.SidebarItem(c.Key(cf.keys[i]), cf.urls[i], icon("bookmark"), f.Name)
 					}
 				})
 			}
@@ -46,23 +43,38 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 }
 
 func (a *App) sprintSection(c *ui.Context) {
-	boards, _ := a.boards(false)
-	var active []jira.Sprint
-	for _, b := range boards {
-		sprints, _ := a.sprints(b.ID, false)
-		for _, s := range sprints {
-			if s.State == "active" {
-				active = append(active, s)
+	cb, be := a.boardsCached(false)
+	sig := uint64(be.Rev) * 1099511628211
+	for i, bid := range cb.ids {
+		_, se := a.sprintsByKey(bid, cb.sprintKeys[i], false)
+		sig ^= uint64(se.Rev) + 0x9e3779b97f4a7c15 + (sig << 6) + (sig >> 2)
+	}
+	if !a.activeSprints.valid || a.activeSprints.sig != sig {
+		var items []activeSprintItem
+		for i, bid := range cb.ids {
+			sprints, _ := a.sprintsByKey(bid, cb.sprintKeys[i], false)
+			for _, s := range sprints {
+				if s.State == "active" {
+					idStr := strconv.Itoa(s.ID)
+					items = append(items, activeSprintItem{
+						sprint: s,
+						key:    "s" + idStr,
+						path:   "/sprint/" + idStr,
+					})
+				}
 			}
 		}
+		a.activeSprints = activeSprintsCache{sig: sig, valid: true, items: items}
 	}
+	active := a.activeSprints.items
 	ui.SidebarSection(c, "Active sprints", &a.sprintsOpen, func() {
 		if len(active) == 0 {
 			ui.SidebarItem(c, "/no-sprint", nil, "No active sprint")
 			return
 		}
-		for _, s := range active {
-			ui.SidebarItem(c.Key(fmt.Sprintf("s%d", s.ID)), "/sprint/"+strconv.Itoa(s.ID), icon("kanban"), s.Name)
+		for i := range active {
+			it := &active[i]
+			ui.SidebarItem(c.Key(it.key), it.path, icon("kanban"), it.sprint.Name)
 		}
 	})
 }

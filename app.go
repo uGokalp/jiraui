@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,82 @@ const (
 	freshMeta  = 2 * time.Minute
 	appName    = "Kite"
 )
+
+type decodedEntry struct {
+	rev int
+	val any
+}
+
+type cachedPage struct {
+	page   jira.Page
+	groups []issueGroup
+}
+
+type cachedSprint struct {
+	page jira.Page
+	cols []column
+}
+
+type cachedIssue struct {
+	iss   jira.Issue
+	paras []string
+}
+
+type cachedProjects struct {
+	list  []jira.Project
+	paths []string
+}
+
+type cachedBoards struct {
+	list       []jira.Board
+	ids        []int
+	sprintKeys []string
+}
+
+type cachedFilters struct {
+	list []jira.Filter
+	urls []string
+	keys []string
+}
+
+type activeSprintItem struct {
+	sprint jira.Sprint
+	key    string
+	path   string
+}
+
+type activeSprintsCache struct {
+	sig   uint64
+	valid bool
+	items []activeSprintItem
+}
+
+type sprintMetaInfo struct {
+	name  string
+	goal  string
+	state string
+}
+
+type indexCacheEntry struct {
+	jql    string
+	me     string
+	catVer uint64
+	valid  bool
+	issues []jira.Issue
+	groups []issueGroup
+}
+
+type paletteCacheEntry struct {
+	query  string
+	catVer uint64
+	valid  bool
+	items  []paletteItem
+}
+
+type jqlKeyCache struct {
+	prefix string
+	page1  string
+}
 
 // App is the window: the site, the shelf in front of it, and the tabs.
 type App struct {
@@ -83,6 +161,22 @@ type App struct {
 
 	svcMu sync.Mutex
 	names map[string]string
+
+	decoded       map[string]decodedEntry
+	jqlHashes     map[string]jqlKeyCache
+	boardKeys     map[int]string
+	sprintKeys    map[int]string
+	sprintInfo    map[int]sprintMetaInfo
+	activeSprints activeSprintsCache
+	indexCache    indexCacheEntry
+	paletteCache  paletteCacheEntry
+	lastTitle     string
+	lastSaved     []byte
+
+	saveMu     sync.Mutex
+	saveCh     chan []byte
+	saveDone   chan struct{}
+	saveActive bool
 }
 
 // Tab is one page stack, with its own back and forward history.
@@ -97,7 +191,13 @@ func newApp(dir string) *App {
 		ctx: ctx, cancel: cancel, dataDir: dir,
 		lanes: 4, sideW: 248, auth: "bearer",
 		projectsOpen: true, sprintsOpen: true, filtersOpen: true,
-		seen: map[string]int{}, names: map[string]string{},
+		seen:       map[string]int{},
+		names:      map[string]string{},
+		decoded:    map[string]decodedEntry{},
+		jqlHashes:  map[string]jqlKeyCache{},
+		boardKeys:  map[int]string{},
+		sprintKeys: map[int]string{},
+		sprintInfo: map[int]sprintMetaInfo{},
 	}
 	return a
 }
@@ -128,6 +228,13 @@ func (a *App) read(key string, fresh time.Duration, foreground, force bool, fetc
 	return a.shelf.Read(a.ctx, key, fresh, force, foreground, fetch)
 }
 
+func (a *App) fastRead(key string, fresh time.Duration, force bool) (shelf.Entry, bool) {
+	if force || a.shelf == nil || a.client == nil {
+		return shelf.Entry{}, false
+	}
+	return a.shelf.FastRead(key, fresh)
+}
+
 func (a *App) searchFetch(jql string, start int) shelf.Fetch {
 	c := a.client
 	return func(ctx context.Context, etag string) (shelf.Result, error) {
@@ -148,169 +255,396 @@ func searchKey(jql string, start int) string {
 	return fmt.Sprintf("search:%x:%d", sum[:8], start)
 }
 
+func (a *App) searchKeyFor(jql string, start int) string {
+	kc, ok := a.jqlHashes[jql]
+	if !ok {
+		sum := sha256.Sum256([]byte(jql))
+		prefix := fmt.Sprintf("search:%x:", sum[:8])
+		kc = jqlKeyCache{prefix: prefix, page1: prefix + "0"}
+		a.jqlHashes[jql] = kc
+	}
+	if start == 0 {
+		return kc.page1
+	}
+	return kc.prefix + strconv.Itoa(start)
+}
+
+func (a *App) boardSprintKey(boardID int) string {
+	if k, ok := a.boardKeys[boardID]; ok {
+		return k
+	}
+	k := "board:" + strconv.Itoa(boardID) + ":sprints"
+	a.boardKeys[boardID] = k
+	return k
+}
+
+func (a *App) sprintIssuesKey(id int) string {
+	if k, ok := a.sprintKeys[id]; ok {
+		return k
+	}
+	k := "sprint:" + strconv.Itoa(id) + ":issues"
+	a.sprintKeys[id] = k
+	return k
+}
+
 func (a *App) loadSearch(jql string, page int, foreground, force bool) (jira.Page, shelf.Entry) {
+	cp, e := a.loadSearchCached(jql, page, foreground, force)
+	return cp.page, e
+}
+
+func (a *App) loadSearchCached(jql string, page int, foreground, force bool) (cachedPage, shelf.Entry) {
 	if page < 1 {
 		page = 1
 	}
 	start := (page - 1) * pageSize
-	key := searchKey(jql, start)
-	e := a.read(key, freshList, foreground, force, a.searchFetch(jql, start))
+	key := a.searchKeyFor(jql, start)
+	e, ok := a.fastRead(key, freshList, force)
+	if !ok {
+		e = a.read(key, freshList, foreground, force, a.searchFetch(jql, start))
+	}
+	cp := a.decodePageCached(key, e)
+	a.take(key, e, cp.page.Issues)
+	if foreground && a.shelf != nil && a.client != nil {
+		if cp.page.Total > start+len(cp.page.Issues) {
+			next := a.searchKeyFor(jql, start+pageSize)
+			if a.shelf.NeedsPrefetch(next, freshList) {
+				a.shelf.Prefetch(a.ctx, next, freshList, a.searchFetch(jql, start+pageSize))
+			}
+		}
+		if page > 1 {
+			prev := a.searchKeyFor(jql, start-pageSize)
+			if a.shelf.NeedsPrefetch(prev, freshList) {
+				a.shelf.Prefetch(a.ctx, prev, freshList, a.searchFetch(jql, start-pageSize))
+			}
+		}
+	}
+	return cp, e
+}
+
+func (a *App) decodePageCached(key string, e shelf.Entry) cachedPage {
+	if e.Rev > 0 {
+		if d, ok := a.decoded[key]; ok && d.rev == e.Rev {
+			if cp, ok := d.val.(cachedPage); ok {
+				return cp
+			}
+		}
+	}
 	p := decodePage(e)
-	a.take(key, e, p.Issues)
-	if foreground && p.Total > start+len(p.Issues) {
-		next := searchKey(jql, start+pageSize)
-		a.read(next, freshList, false, false, a.searchFetch(jql, start+pageSize))
+	cp := cachedPage{page: p, groups: statusGroups(p.Issues)}
+	if e.Rev > 0 && len(e.Body) > 0 {
+		a.decoded[key] = decodedEntry{rev: e.Rev, val: cp}
 	}
-	if foreground && page > 1 {
-		prev := searchKey(jql, start-pageSize)
-		a.read(prev, freshList, false, false, a.searchFetch(jql, start-pageSize))
-	}
-	return p, e
+	return cp
 }
 
 func (a *App) issue(key string, force bool) (jira.Issue, shelf.Entry) {
+	ci, e := a.issueCached(key, force)
+	return ci.iss, e
+}
+
+func (a *App) issueCached(key string, force bool) (cachedIssue, shelf.Entry) {
 	key = strings.ToUpper(strings.TrimSpace(key))
-	c := a.client
-	e := a.read("issue:"+key, freshIssue, true, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		iss, et, notMod, err := c.Issue(ctx, key, etag)
-		if err != nil {
-			return shelf.Result{}, err
-		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(iss)
-		return shelf.Result{Body: b, ETag: et}, err
-	})
-	var iss jira.Issue
-	if len(e.Body) > 0 {
-		_ = json.Unmarshal(e.Body, &iss)
-		a.take("issue:"+key, e, []jira.Issue{iss})
+	cacheKey := "issue:" + key
+	e, ok := a.fastRead(cacheKey, freshIssue, force)
+	if !ok {
+		c := a.client
+		e = a.read(cacheKey, freshIssue, true, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			iss, et, notMod, err := c.Issue(ctx, key, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(iss)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
 	}
-	return iss, e
+	if e.Rev > 0 {
+		if d, ok := a.decoded[cacheKey]; ok && d.rev == e.Rev {
+			if ci, ok := d.val.(cachedIssue); ok {
+				return ci, e
+			}
+		}
+	}
+	var ci cachedIssue
+	if len(e.Body) > 0 {
+		_ = json.Unmarshal(e.Body, &ci.iss)
+		ci.paras = splitParagraphs(ci.iss.Description)
+		if e.Rev > 0 {
+			a.decoded[cacheKey] = decodedEntry{rev: e.Rev, val: ci}
+		}
+		a.take(cacheKey, e, []jira.Issue{ci.iss})
+	}
+	return ci, e
+}
+
+func splitParagraphs(body string) []string {
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	raw := strings.Split(body, "\n")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (a *App) projects(force bool) ([]jira.Project, shelf.Entry) {
-	c := a.client
-	e := a.read("projects", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		list, et, notMod, err := c.Projects(ctx, etag)
-		if err != nil {
-			return shelf.Result{}, err
-		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(list)
-		return shelf.Result{Body: b, ETag: et}, err
-	})
-	var list []jira.Project
-	if len(e.Body) > 0 {
-		_ = json.Unmarshal(e.Body, &list)
-		for _, p := range list {
-			a.names["project:"+p.Key] = p.Name
+	cp, e := a.projectsCached(force)
+	return cp.list, e
+}
+
+func (a *App) projectsCached(force bool) (cachedProjects, shelf.Entry) {
+	e, ok := a.fastRead("projects", freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read("projects", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			list, et, notMod, err := c.Projects(ctx, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(list)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
+	}
+	if e.Rev > 0 {
+		if d, ok := a.decoded["projects"]; ok && d.rev == e.Rev {
+			if cp, ok := d.val.(cachedProjects); ok {
+				return cp, e
+			}
 		}
 	}
-	return list, e
+	var cp cachedProjects
+	if len(e.Body) > 0 {
+		_ = json.Unmarshal(e.Body, &cp.list)
+		cp.paths = make([]string, len(cp.list))
+		for i, p := range cp.list {
+			cp.paths[i] = "/project/" + p.Key
+			a.names["project:"+p.Key] = p.Name
+		}
+		if e.Rev > 0 {
+			a.decoded["projects"] = decodedEntry{rev: e.Rev, val: cp}
+		}
+	}
+	return cp, e
 }
 
 func (a *App) boards(force bool) ([]jira.Board, shelf.Entry) {
-	c := a.client
-	e := a.read("boards", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		list, et, notMod, err := c.Boards(ctx, etag)
-		if err != nil {
-			return shelf.Result{}, err
-		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(list)
-		return shelf.Result{Body: b, ETag: et}, err
-	})
-	var list []jira.Board
-	if len(e.Body) > 0 {
-		_ = json.Unmarshal(e.Body, &list)
-		for _, b := range list {
-			a.names[fmt.Sprintf("board:%d", b.ID)] = b.Name
+	cb, e := a.boardsCached(force)
+	return cb.list, e
+}
+
+func (a *App) boardsCached(force bool) (cachedBoards, shelf.Entry) {
+	e, ok := a.fastRead("boards", freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read("boards", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			list, et, notMod, err := c.Boards(ctx, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(list)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
+	}
+	if e.Rev > 0 {
+		if d, ok := a.decoded["boards"]; ok && d.rev == e.Rev {
+			if cb, ok := d.val.(cachedBoards); ok {
+				return cb, e
+			}
 		}
 	}
-	return list, e
+	var cb cachedBoards
+	if len(e.Body) > 0 {
+		_ = json.Unmarshal(e.Body, &cb.list)
+		cb.ids = make([]int, len(cb.list))
+		cb.sprintKeys = make([]string, len(cb.list))
+		for i, b := range cb.list {
+			idStr := strconv.Itoa(b.ID)
+			cb.ids[i] = b.ID
+			cb.sprintKeys[i] = "board:" + idStr + ":sprints"
+			a.names["board:"+idStr] = b.Name
+		}
+		if e.Rev > 0 {
+			a.decoded["boards"] = decodedEntry{rev: e.Rev, val: cb}
+		}
+	}
+	return cb, e
 }
 
 func (a *App) sprints(boardID int, force bool) ([]jira.Sprint, shelf.Entry) {
-	c := a.client
-	key := fmt.Sprintf("board:%d:sprints", boardID)
-	e := a.read(key, freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		list, et, notMod, err := c.Sprints(ctx, boardID, etag)
-		if err != nil {
-			return shelf.Result{}, err
+	return a.sprintsByKey(boardID, a.boardSprintKey(boardID), force)
+}
+
+func (a *App) sprintsByKey(boardID int, key string, force bool) ([]jira.Sprint, shelf.Entry) {
+	e, ok := a.fastRead(key, freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read(key, freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			list, et, notMod, err := c.Sprints(ctx, boardID, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(list)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
+	}
+	if e.Rev > 0 {
+		if d, ok := a.decoded[key]; ok && d.rev == e.Rev {
+			if list, ok := d.val.([]jira.Sprint); ok {
+				return list, e
+			}
 		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(list)
-		return shelf.Result{Body: b, ETag: et}, err
-	})
+	}
 	var list []jira.Sprint
 	if len(e.Body) > 0 {
 		_ = json.Unmarshal(e.Body, &list)
 		for _, s := range list {
-			a.names[fmt.Sprintf("sprint:%d", s.ID)] = s.Name
+			a.names["sprint:"+strconv.Itoa(s.ID)] = s.Name
+			a.sprintInfo[s.ID] = sprintMetaInfo{name: s.Name, goal: s.Goal, state: s.State}
+		}
+		if e.Rev > 0 {
+			a.decoded[key] = decodedEntry{rev: e.Rev, val: list}
 		}
 	}
 	return list, e
 }
 
 func (a *App) loadSprint(id, page int, force bool) (jira.Page, shelf.Entry) {
+	cs, e := a.loadSprintCached(id, page, force)
+	return cs.page, e
+}
+
+func (a *App) loadSprintCached(id, page int, force bool) (cachedSprint, shelf.Entry) {
 	if page < 1 {
 		page = 1
 	}
-	c := a.client
-	key := fmt.Sprintf("sprint:%d:issues", id)
-	e := a.read(key, freshList, true, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		_ = etag
-		var all jira.Page
-		start := 0
-		for n := 0; n < 10; n++ {
-			p, _, _, err := c.SprintIssues(ctx, id, start, 50, "")
+	key := a.sprintIssuesKey(id)
+	e, ok := a.fastRead(key, freshList, force)
+	if !ok {
+		c := a.client
+		e = a.read(key, freshList, true, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			p0, et0, notMod, err := c.SprintIssues(ctx, id, 0, 50, etag)
 			if err != nil {
 				return shelf.Result{}, err
 			}
-			if n == 0 {
-				all.Total = p.Total
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et0}, nil
 			}
-			all.Issues = append(all.Issues, p.Issues...)
-			start += len(p.Issues)
-			if len(p.Issues) == 0 || (p.Total > 0 && start >= p.Total) || start >= 500 {
-				break
+			all := jira.Page{Total: p0.Total, Issues: p0.Issues}
+			step := len(p0.Issues)
+			capTotal := p0.Total
+			if capTotal > 500 {
+				capTotal = 500
+			}
+			if step > 0 && capTotal > step {
+				var starts []int
+				for start := step; start < capTotal && len(starts) < 9; start += step {
+					starts = append(starts, start)
+				}
+				if len(starts) > 0 {
+					pages := make([]jira.Page, len(starts))
+					errs := make([]error, len(starts))
+					var wg sync.WaitGroup
+					for i, start := range starts {
+						wg.Add(1)
+						go func(idx, off int) {
+							defer wg.Done()
+							p, _, _, perr := c.SprintIssues(ctx, id, off, 50, "")
+							pages[idx] = p
+							errs[idx] = perr
+						}(i, start)
+					}
+					wg.Wait()
+					for i, perr := range errs {
+						if perr != nil {
+							return shelf.Result{}, perr
+						}
+						if len(pages[i].Issues) == 0 {
+							break
+						}
+						all.Issues = append(all.Issues, pages[i].Issues...)
+					}
+					et0 = ""
+				}
+			}
+			all.Limit = len(all.Issues)
+			b, err := json.Marshal(all)
+			return shelf.Result{Body: b, ETag: et0}, err
+		})
+	}
+	if e.Rev > 0 {
+		if d, ok := a.decoded[key]; ok && d.rev == e.Rev {
+			if cs, ok := d.val.(cachedSprint); ok {
+				return cs, e
 			}
 		}
-		all.Limit = len(all.Issues)
-		b, err := json.Marshal(all)
-		return shelf.Result{Body: b}, err
-	})
+	}
 	p := decodePage(e)
+	cs := cachedSprint{page: p, cols: groupIssues(p.Issues)}
+	if e.Rev > 0 && len(e.Body) > 0 {
+		a.decoded[key] = decodedEntry{rev: e.Rev, val: cs}
+	}
 	a.take(key, e, p.Issues)
-	return p, e
+	return cs, e
 }
 
 func (a *App) filters(force bool) ([]jira.Filter, shelf.Entry) {
-	c := a.client
-	e := a.read("filters", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
-		list, et, notMod, err := c.Filters(ctx, etag)
-		if err != nil {
-			return shelf.Result{}, err
-		}
-		if notMod {
-			return shelf.Result{NotModified: true, ETag: et}, nil
-		}
-		b, err := json.Marshal(list)
-		return shelf.Result{Body: b, ETag: et}, err
-	})
-	var list []jira.Filter
-	if len(e.Body) > 0 {
-		_ = json.Unmarshal(e.Body, &list)
+	cf, e := a.filtersCached(force)
+	return cf.list, e
+}
+
+func (a *App) filtersCached(force bool) (cachedFilters, shelf.Entry) {
+	e, ok := a.fastRead("filters", freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read("filters", freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			list, et, notMod, err := c.Filters(ctx, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(list)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
 	}
-	return list, e
+	if e.Rev > 0 {
+		if d, ok := a.decoded["filters"]; ok && d.rev == e.Rev {
+			if cf, ok := d.val.(cachedFilters); ok {
+				return cf, e
+			}
+		}
+	}
+	var cf cachedFilters
+	if len(e.Body) > 0 {
+		_ = json.Unmarshal(e.Body, &cf.list)
+		cf.urls = make([]string, len(cf.list))
+		cf.keys = make([]string, len(cf.list))
+		for i, f := range cf.list {
+			cf.urls[i] = "/search?jql=" + urlQuery(f.JQL)
+			cf.keys[i] = "f" + f.ID
+		}
+		if e.Rev > 0 {
+			a.decoded["filters"] = decodedEntry{rev: e.Rev, val: cf}
+		}
+	}
+	return cf, e
 }
 
 func (a *App) loadMyself(force bool) {
@@ -357,15 +691,27 @@ func (a *App) take(key string, e shelf.Entry, issues []jira.Issue) {
 	if a.cat != nil {
 		a.cat.Upsert(issues)
 	}
-	for _, iss := range issues {
+	if a.shelf == nil || len(issues) == 0 {
+		return
+	}
+	var batch []shelf.StoredEntry
+	for i := range issues {
+		iss := &issues[i]
 		if iss.Key == "" {
+			continue
+		}
+		ikey := "issue:" + iss.Key
+		if a.shelf.Has(ikey) {
 			continue
 		}
 		b, err := json.Marshal(iss)
 		if err != nil {
 			continue
 		}
-		a.shelf.Seed("issue:"+iss.Key, b)
+		batch = append(batch, shelf.StoredEntry{Key: ikey, Body: b})
+	}
+	if len(batch) > 0 {
+		a.shelf.SeedBatch(batch)
 	}
 }
 
@@ -411,6 +757,11 @@ func (a *App) swap(client *jira.Client, file string) {
 	a.client = client
 	a.sample = client != nil && client.SampleRT != nil
 	a.seen = map[string]int{}
+	a.decoded = map[string]decodedEntry{}
+	a.sprintInfo = map[int]sprintMetaInfo{}
+	a.activeSprints = activeSprintsCache{}
+	a.indexCache = indexCacheEntry{}
+	a.paletteCache = paletteCacheEntry{}
 	a.cat = catalog.New(items, save)
 	n := a.lanes
 	if n < 1 {
@@ -488,6 +839,7 @@ func (a *App) load() {
 	var s settings
 	if b, err := os.ReadFile(a.settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &s)
+		a.lastSaved = b
 	}
 	if s.Auth != "" {
 		a.auth = s.Auth
@@ -532,24 +884,90 @@ func (a *App) nextID() string {
 	return fmt.Sprintf("t%x", time.Now().UnixNano())
 }
 
-func (a *App) save() {
-	if a.dataDir == "" {
-		return
-	}
+func (a *App) marshalSettings() []byte {
 	s := settings{
 		BaseURL: a.baseURL, Auth: a.auth, User: a.user, CAFile: a.caFile,
 		Appearance: a.appearance, Lanes: a.lanes, Sidebar: a.sideW, SideHidden: a.sideHidden,
 		Sample: a.sample, Slow: a.slow, Active: a.active, Recent: a.recent,
 	}
-	for _, t := range a.tabs {
-		s.Tabs = append(s.Tabs, t.Router.Location())
+	s.Tabs = make([]string, len(a.tabs))
+	for i, t := range a.tabs {
+		s.Tabs[i] = t.Router.Location()
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (a *App) writeSettings(b []byte) {
+	if a.dataDir == "" || len(b) == 0 {
 		return
 	}
 	_ = os.MkdirAll(a.dataDir, 0o700)
 	_ = os.WriteFile(a.settingsPath(), b, 0o600)
+}
+
+func (a *App) save() {
+	if a.dataDir == "" {
+		return
+	}
+	b := a.marshalSettings()
+	if len(b) == 0 || bytes.Equal(b, a.lastSaved) {
+		return
+	}
+	a.lastSaved = b
+	if a.win == nil {
+		a.writeSettings(b)
+		return
+	}
+	a.saveMu.Lock()
+	if !a.saveActive {
+		a.saveCh = make(chan []byte, 1)
+		a.saveDone = make(chan struct{})
+		a.saveActive = true
+		ch := a.saveCh
+		done := a.saveDone
+		go func() {
+			defer close(done)
+			for payload := range ch {
+				a.writeSettings(payload)
+			}
+		}()
+	}
+	select {
+	case a.saveCh <- b:
+	default:
+		select {
+		case <-a.saveCh:
+		default:
+		}
+		a.saveCh <- b
+	}
+	a.saveMu.Unlock()
+}
+
+func (a *App) saveNow() {
+	if a.dataDir == "" {
+		return
+	}
+	a.saveMu.Lock()
+	if a.saveActive {
+		close(a.saveCh)
+		done := a.saveDone
+		a.saveActive = false
+		a.saveMu.Unlock()
+		<-done
+	} else {
+		a.saveMu.Unlock()
+	}
+	b := a.marshalSettings()
+	if len(b) == 0 || bytes.Equal(b, a.lastSaved) {
+		return
+	}
+	a.lastSaved = b
+	a.writeSettings(b)
 }
 
 func (a *App) loadSecret() string {
@@ -735,7 +1153,11 @@ func issueURL(from, key string) string {
 }
 
 func (a *App) noteRecent(key string) {
-	out := []string{key}
+	if len(a.recent) > 0 && strings.EqualFold(a.recent[0], key) {
+		return
+	}
+	out := make([]string, 0, min(len(a.recent)+1, 12))
+	out = append(out, key)
 	for _, k := range a.recent {
 		if !strings.EqualFold(k, key) && len(out) < 12 {
 			out = append(out, k)
@@ -818,10 +1240,14 @@ func (a *App) connect() {
 		var srv jira.Server
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			me, _, _, err = client.Myself(ctx, "")
-			if err == nil {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
 				srv, _, _, _ = client.Server(ctx, "")
-			}
+			}()
+			me, _, _, err = client.Myself(ctx, "")
+			wg.Wait()
 			cancel()
 		}
 		a.ui(func() {
@@ -872,30 +1298,26 @@ func (a *App) disconnect() {
 }
 
 func (a *App) titleFor(loc string) string {
-	u := strings.SplitN(loc, "?", 2)
-	path := u[0]
-	q := ""
-	if len(u) == 2 {
-		q = u[1]
-	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
+	path, q, _ := strings.Cut(loc, "?")
+	path = strings.Trim(path, "/")
+	if path == "" {
 		return "Your work"
 	}
-	switch parts[0] {
+	first, rest, hasRest := strings.Cut(path, "/")
+	switch first {
 	case "work":
-		if len(parts) == 2 {
-			return parts[1]
+		if hasRest && !strings.Contains(rest, "/") {
+			return rest
 		}
 		return "Your work"
 	case "recent":
-		if len(parts) == 2 {
-			return parts[1]
+		if hasRest && !strings.Contains(rest, "/") {
+			return rest
 		}
 		return "Recent"
 	case "search":
-		if len(parts) == 2 {
-			return parts[1]
+		if hasRest && !strings.Contains(rest, "/") {
+			return rest
 		}
 		if v := queryValue(q, "q"); v != "" {
 			return v
@@ -907,41 +1329,52 @@ func (a *App) titleFor(loc string) string {
 	case "settings":
 		return "Settings"
 	case "project":
-		if len(parts) >= 3 {
-			return parts[2]
-		}
-		if len(parts) == 2 {
-			if n := a.names["project:"+parts[1]]; n != "" {
+		if hasRest {
+			second, third, hasThird := strings.Cut(rest, "/")
+			if hasThird && third != "" {
+				if idx := strings.IndexByte(third, '/'); idx >= 0 {
+					return third[:idx]
+				}
+				return third
+			}
+			if n := a.names["project:"+second]; n != "" {
 				return n
 			}
-			return parts[1]
+			return second
 		}
 	case "board":
-		if len(parts) == 2 {
-			if n := a.names["board:"+parts[1]]; n != "" {
+		if hasRest && !strings.Contains(rest, "/") {
+			if n := a.names["board:"+rest]; n != "" {
 				return n
 			}
 			return "Board"
 		}
 	case "sprint":
-		if len(parts) >= 3 {
-			return parts[2]
-		}
-		if len(parts) == 2 {
-			if n := a.names["sprint:"+parts[1]]; n != "" {
+		if hasRest {
+			second, third, hasThird := strings.Cut(rest, "/")
+			if hasThird && third != "" {
+				if idx := strings.IndexByte(third, '/'); idx >= 0 {
+					return third[:idx]
+				}
+				return third
+			}
+			if n := a.names["sprint:"+second]; n != "" {
 				return n
 			}
 			return "Sprint"
 		}
 	case "issue":
-		if len(parts) == 2 {
-			return parts[1]
+		if hasRest && !strings.Contains(rest, "/") {
+			return rest
 		}
 	}
 	return "Kite"
 }
 
 func queryValue(raw, name string) string {
+	if raw == "" {
+		return ""
+	}
 	v, err := url.ParseQuery(raw)
 	if err != nil {
 		return ""

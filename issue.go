@@ -14,7 +14,8 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 	r.Title(key)
 	force := a.refreshPage
 	a.refreshPage = false
-	iss, e := a.issue(key, force)
+	ci, e := a.issueCached(key, force)
+	iss := ci.iss
 	a.noteRecent(key)
 	a.freshBar(c, k, e)
 	if iss.Key == "" && e.Refreshing {
@@ -33,7 +34,7 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 			ui.Column(c).Padding(28, 36, 48, 36).Gap(18).MaxWidth(760).Children(func() {
 				ui.Text(c, iss.Key).FontSize(13).FontWeight(500).TextColor(k.textFaint)
 				ui.Text(c, iss.Summary).FontSize(26).FontWeight(640).TextColor(k.text)
-				a.prose(c, k, iss.Description)
+				a.proseLines(c, k, ci.paras)
 				a.comments(c, k, iss)
 			})
 		})
@@ -104,17 +105,13 @@ func property(c *ui.Context, k *colors, label string, build func()) {
 	})
 }
 
-func (a *App) prose(c *ui.Context, k *colors, body string) {
+func (a *App) proseLines(c *ui.Context, k *colors, paras []string) {
 	ui.Column(c).Gap(8).Children(func() {
-		if strings.TrimSpace(body) == "" {
+		if len(paras) == 0 {
 			ui.Text(c, "No description.").FontSize(14).TextColor(k.textFaint)
 			return
 		}
-		for _, para := range strings.Split(body, "\n") {
-			para = strings.TrimSpace(para)
-			if para == "" {
-				continue
-			}
+		for _, para := range paras {
 			ui.Text(c, para).FontSize(14).TextColor(k.text)
 		}
 	})

@@ -15,12 +15,13 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	page := pageNum(r.Query("page"))
 	force := a.refreshPage
 	a.refreshPage = false
-	p, e := a.loadSearch(jql, page, true, force)
+	cp, e := a.loadSearchCached(jql, page, true, force)
 	a.freshBar(c, k, e)
-	issues := p.Issues
+	issues := cp.page.Issues
+	groups := cp.groups
 	local := false
 	if len(e.Body) == 0 {
-		issues = a.issuesFromIndex(jql)
+		issues, groups = a.issuesFromIndexCached(jql)
 		local = len(issues) > 0
 	}
 	if blurb != "" && len(issues) > 0 {
@@ -37,9 +38,9 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	if local && e.Err != nil && !e.Refreshing {
 		ui.Text(c, "Showing saved issues. "+explain(e.Err)).FontSize(12).TextColor(k.warn).Padding(4, 16, 0, 16)
 	}
-	a.groupedList(c, k, issues)
+	a.groupedListGroups(c, k, groups)
 	if len(e.Body) > 0 {
-		a.pager(c, k, path, page, p.Total, e)
+		a.pager(c, k, path, page, cp.page.Total, len(cp.page.Issues))
 	}
 }
 
@@ -98,15 +99,18 @@ func (a *App) recentPage(c *ui.Context, k *colors) {
 }
 
 func (a *App) groupedList(c *ui.Context, k *colors, issues []jira.Issue) {
-	if len(issues) == 0 {
+	a.groupedListGroups(c, k, statusGroups(issues))
+}
+
+func (a *App) groupedListGroups(c *ui.Context, k *colors, groups []issueGroup) {
+	if len(groups) == 0 {
 		ui.Text(c, "No issues.").FontSize(13).TextColor(k.textMuted).Padding(18, 16)
 		return
 	}
-	groups := statusGroups(issues)
 	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 		for _, g := range groups {
 			if len(groups) > 1 {
-				ui.Row(c.Key("h:"+g.name)).Height(32).Padding(8, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key(g.headerKey)).Height(32).Padding(8, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 					statusMark(c, k, g.category)
 					ui.Text(c, g.name).FontSize(12).FontWeight(600).TextColor(k.textMuted)
 					ui.Text(c, strconv.Itoa(len(g.issues))).FontSize(12).TextColor(k.textFaint)
@@ -246,8 +250,8 @@ func (a *App) errorState(c *ui.Context, k *colors, err error) {
 	})
 }
 
-func (a *App) pager(c *ui.Context, k *colors, path string, page, total int, e shelf.Entry) {
-	if total <= 0 && len(decodePage(e).Issues) == 0 {
+func (a *App) pager(c *ui.Context, k *colors, path string, page, total, issueCount int) {
+	if total <= 0 && issueCount == 0 {
 		return
 	}
 	pages := 1

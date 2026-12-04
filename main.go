@@ -4,8 +4,10 @@
 package main
 
 import (
+	"context"
 	"log"
 	"runtime"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -39,10 +41,13 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		a.save()
+		a.saveNow()
 		a.cancel()
 		if a.shelf != nil {
 			a.shelf.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.shelf.Settle(ctx)
+			cancel()
 		}
 		if a.db != nil {
 			_ = a.db.Close()
@@ -76,7 +81,7 @@ func (a *App) open() {
 	}
 	a.win = mygo.NewWindow(opts)
 	a.win.OnClosed(func() {
-		a.save()
+		a.saveNow()
 		a.win = nil
 	})
 }

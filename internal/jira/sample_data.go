@@ -1,6 +1,10 @@
 package jira
 
-import "time"
+import (
+	"strings"
+	"sync"
+	"time"
+)
 
 // seed is one issue on the sample site, plus the sprint it sits in.
 type seed struct {
@@ -8,7 +12,24 @@ type seed struct {
 	Sprint int
 }
 
+var (
+	sampleSeedsOnce sync.Once
+	cachedSeeds     []seed
+	cachedSeedByKey map[string]seed
+)
+
 func sampleSeeds() []seed {
+	sampleSeedsOnce.Do(initSampleSeeds)
+	return cachedSeeds
+}
+
+func sampleSeedByKey(key string) (seed, bool) {
+	sampleSeedsOnce.Do(initSampleSeeds)
+	s, ok := cachedSeedByKey[strings.ToUpper(key)]
+	return s, ok
+}
+
+func initSampleSeeds() {
 	base := time.Date(2026, 11, 4, 15, 0, 0, 0, time.UTC)
 	type row struct {
 		key, summary, status, cat, typ, pri, who, name, project, pname string
@@ -73,7 +94,11 @@ func sampleSeeds() []seed {
 		{ID: "9", Author: "Priya Shah", Body: "The second write happens in the tax summary pass. I'll add a fixture with two rates.", Created: base.Add(-5 * time.Hour)},
 	}
 	out[24].CommentTotal = 1
-	return out
+	cachedSeeds = out
+	cachedSeedByKey = make(map[string]seed, len(out))
+	for _, s := range out {
+		cachedSeedByKey[strings.ToUpper(s.Key)] = s
+	}
 }
 
 func strconvID(n int) string {

@@ -22,12 +22,103 @@ func parseTime(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
+	if t, ok := parseFastISO(s); ok {
+		return t
+	}
 	for _, layout := range timeLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}
 	}
 	return time.Time{}
+}
+
+func parseFastISO(s string) (time.Time, bool) {
+	if len(s) < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' {
+		return time.Time{}, false
+	}
+	year, ok1 := parseDigits(s[0:4])
+	mon, ok2 := parseDigits(s[5:7])
+	day, ok3 := parseDigits(s[8:10])
+	hour, ok4 := parseDigits(s[11:13])
+	min, ok5 := parseDigits(s[14:16])
+	sec, ok6 := parseDigits(s[17:19])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+		return time.Time{}, false
+	}
+	if mon < 1 || mon > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 59 {
+		return time.Time{}, false
+	}
+	i := 19
+	nsec := 0
+	if i < len(s) && s[i] == '.' {
+		i++
+		scale := 100_000_000
+		digits := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			if scale > 0 {
+				nsec += int(s[i]-'0') * scale
+				scale /= 10
+			}
+			digits++
+			i++
+		}
+		if digits == 0 {
+			return time.Time{}, false
+		}
+	}
+	if i >= len(s) {
+		return time.Time{}, false
+	}
+	var loc *time.Location
+	switch s[i] {
+	case 'Z':
+		if i+1 != len(s) {
+			return time.Time{}, false
+		}
+		loc = time.UTC
+	case '+', '-':
+		sign := 1
+		if s[i] == '-' {
+			sign = -1
+		}
+		rem := s[i+1:]
+		var zh, zm int
+		var okh, okm bool
+		if len(rem) == 4 {
+			zh, okh = parseDigits(rem[0:2])
+			zm, okm = parseDigits(rem[2:4])
+		} else if len(rem) == 5 && rem[2] == ':' {
+			zh, okh = parseDigits(rem[0:2])
+			zm, okm = parseDigits(rem[3:5])
+		} else {
+			return time.Time{}, false
+		}
+		if !okh || !okm || zh > 23 || zm > 59 {
+			return time.Time{}, false
+		}
+		off := sign * (zh*3600 + zm*60)
+		if off == 0 {
+			loc = time.UTC
+		} else {
+			loc = time.FixedZone("", off)
+		}
+	default:
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(mon), day, hour, min, sec, nsec, loc), true
+}
+
+func parseDigits(s string) (int, bool) {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
 }
 
 type flexString string
@@ -37,7 +128,12 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 	if len(b) == 0 || string(b) == "null" {
 		return nil
 	}
-	if b[0] == '"' {
+	if len(b) >= 2 && b[0] == '"' && b[len(b)-1] == '"' {
+		inner := b[1 : len(b)-1]
+		if bytes.IndexByte(inner, '\\') < 0 {
+			*f = flexString(inner)
+			return nil
+		}
 		var s string
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
@@ -60,7 +156,12 @@ func (d *description) UnmarshalJSON(b []byte) error {
 	if len(b) == 0 || string(b) == "null" {
 		return nil
 	}
-	if b[0] == '"' {
+	if len(b) >= 2 && b[0] == '"' && b[len(b)-1] == '"' {
+		inner := b[1 : len(b)-1]
+		if bytes.IndexByte(inner, '\\') < 0 {
+			*d = description(inner)
+			return nil
+		}
 		var s string
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
@@ -194,17 +295,20 @@ func (r rawIssue) issue() Issue {
 			iss.Reporter = r.Fields.Reporter.login()
 		}
 	}
-	for _, c := range r.Fields.Comment.Comments {
-		author := ""
-		if c.Author != nil {
-			author = c.Author.DisplayName
-			if author == "" {
-				author = c.Author.login()
+	if len(r.Fields.Comment.Comments) > 0 {
+		iss.Comments = make([]Comment, 0, len(r.Fields.Comment.Comments))
+		for _, c := range r.Fields.Comment.Comments {
+			author := ""
+			if c.Author != nil {
+				author = c.Author.DisplayName
+				if author == "" {
+					author = c.Author.login()
+				}
 			}
+			iss.Comments = append(iss.Comments, Comment{
+				ID: string(c.ID), Author: author, Body: string(c.Body), Created: parseTime(c.Created),
+			})
 		}
-		iss.Comments = append(iss.Comments, Comment{
-			ID: string(c.ID), Author: author, Body: string(c.Body), Created: parseTime(c.Created),
-		})
 	}
 	if iss.CommentTotal == 0 {
 		iss.CommentTotal = len(iss.Comments)
@@ -239,11 +343,9 @@ func parsePage(body []byte) (Page, error) {
 			page.Total = raw.StartAt + len(raw.Issues) + 1
 		}
 	}
+	page.Issues = make([]Issue, 0, len(raw.Issues))
 	for _, iss := range raw.Issues {
 		page.Issues = append(page.Issues, iss.issue())
-	}
-	if page.Issues == nil {
-		page.Issues = []Issue{}
 	}
 	return page, nil
 }

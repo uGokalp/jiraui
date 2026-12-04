@@ -36,7 +36,11 @@ func (a *App) view(c *ui.Context) {
 	if t := a.tab(); t != nil && a.win != nil {
 		title := a.titleFor(t.Router.Location())
 		if title != "" {
-			a.win.SetTitle(title + " — Kite")
+			want := title + " — Kite"
+			if want != a.lastTitle {
+				a.lastTitle = want
+				a.win.SetTitle(want)
+			}
 		}
 	}
 }

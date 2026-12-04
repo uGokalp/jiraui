@@ -16,6 +16,13 @@ type paletteItem struct {
 
 func (a *App) paletteItems() []paletteItem {
 	q := strings.TrimSpace(a.paletteQuery)
+	var catVer uint64
+	if a.cat != nil {
+		catVer = a.cat.Version()
+	}
+	if a.paletteCache.valid && a.paletteCache.query == q && a.paletteCache.catVer == catVer {
+		return a.paletteCache.items
+	}
 	var items []paletteItem
 	if q != "" && a.cat != nil {
 		for _, it := range a.cat.Search(q, 8) {
@@ -51,7 +58,7 @@ func (a *App) paletteItems() []paletteItem {
 		}
 	}
 	for _, cmd := range paletteCommands {
-		if q != "" && !catalog.Fuzzy(cmd.Title, q) && !strings.Contains(strings.ToLower(cmd.Title), strings.ToLower(q)) {
+		if q != "" && !catalog.Fuzzy(cmd.Title, q) && !containsFold(cmd.Title, q) {
 			continue
 		}
 		cmd := cmd
@@ -60,6 +67,7 @@ func (a *App) paletteItems() []paletteItem {
 			run: func() { cmd.Run(a) },
 		})
 	}
+	a.paletteCache = paletteCacheEntry{query: q, catVer: catVer, valid: true, items: items}
 	return items
 }
 

@@ -219,3 +219,25 @@ func TestSampleSearchPaginationAndSprint(t *testing.T) {
 		t.Fatalf("%v %v", iss, err)
 	}
 }
+
+func TestParseTimeFormats(t *testing.T) {
+	cases := []struct {
+		in   string
+		zero bool
+		year int
+	}{
+		{"2026-11-04T15:04:05.000+0000", false, 2026},
+		{"2026-11-04T15:04:05.123-0700", false, 2026},
+		{"2026-11-04T15:04:05Z", false, 2026},
+		{"2026-11-04T15:04:05.123456789+05:30", false, 2026},
+		{"2026-11-04", false, 2026},
+		{"", true, 0},
+		{"not-a-time", true, 0},
+	}
+	for _, tc := range cases {
+		got := parseTime(tc.in)
+		if tc.zero != got.IsZero() || (!tc.zero && got.Year() != tc.year) {
+			t.Fatalf("parseTime(%q) = %v", tc.in, got)
+		}
+	}
+}

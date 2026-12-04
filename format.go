@@ -51,11 +51,11 @@ func relTime(t, now time.Time) string {
 	case d < time.Minute:
 		return "just now"
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return strconv.Itoa(int(d.Minutes())) + "m ago"
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return strconv.Itoa(int(d.Hours())) + "h ago"
 	case d < 14*24*time.Hour:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+		return strconv.Itoa(int(d.Hours()/24)) + "d ago"
 	default:
 		return t.Format("2 Jan 2006")
 	}

@@ -15,13 +15,36 @@ import (
 	"time"
 )
 
-const defaultBackoff = 6 * time.Second
+const (
+	defaultBackoff = 6 * time.Second
+	preloadLimit   = 2000
+)
 
 // Store is where entries survive a restart. Load reports ok false when
 // the key has never been saved.
 type Store interface {
 	Load(key string) (body []byte, fetched time.Time, etag string, ok bool, err error)
 	Save(key string, body []byte, fetched time.Time, etag string) error
+}
+
+// StoredEntry is one persisted cache record.
+type StoredEntry struct {
+	Key     string
+	Body    []byte
+	Fetched time.Time
+	ETag    string
+}
+
+// BatchStore is an optional Store capability that saves multiple entries
+// in a single transaction.
+type BatchStore interface {
+	SaveBatch(entries []StoredEntry) error
+}
+
+// PreloadStore is an optional Store capability that loads cached entries
+// in one query at startup.
+type PreloadStore interface {
+	LoadAll(limit int) (entries []StoredEntry, complete bool, err error)
 }
 
 // Result is what a fetch brought back. NotModified keeps the stored body
@@ -36,6 +59,7 @@ type Result struct {
 type Fetch func(ctx context.Context, etag string) (Result, error)
 
 // Entry is a stored response plus whether a refresh is in flight.
+// Body is read-only; callers must not mutate it.
 type Entry struct {
 	Key        string
 	Body       []byte
@@ -63,13 +87,17 @@ type Shelf struct {
 	onUp    func(string, bool)
 	gate    *gate
 
-	mu       sync.Mutex
-	mem      map[string]*record
-	inflight map[string]*flight
-	again    map[string]bool
-	closed   bool
-	root     context.Context
-	cancel   context.CancelFunc
+	mu        sync.RWMutex
+	mem       map[string]*record
+	missed    map[string]bool
+	allLoaded bool
+	inflight  map[string]*flight
+	again     map[string]bool
+	flushing  int
+	flushDone chan struct{}
+	closed    bool
+	root      context.Context
+	cancel    context.CancelFunc
 }
 
 type record struct {
@@ -100,18 +128,37 @@ func New(store Store, opt Options) *Shelf {
 		opt.Lanes = 4
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Shelf{
+	s := &Shelf{
 		store:    store,
 		now:      opt.Now,
 		backoff:  opt.Backoff,
 		onUp:     opt.OnUpdate,
 		gate:     newGate(opt.Lanes),
 		mem:      map[string]*record{},
+		missed:   map[string]bool{},
 		inflight: map[string]*flight{},
 		again:    map[string]bool{},
 		root:     ctx,
 		cancel:   cancel,
 	}
+	if ps, ok := store.(PreloadStore); ok {
+		if entries, complete, err := ps.LoadAll(preloadLimit); err == nil {
+			for _, it := range entries {
+				rev := 0
+				if len(it.Body) > 0 {
+					rev = 1
+				}
+				s.mem[it.Key] = &record{
+					body:    it.Body,
+					etag:    it.ETag,
+					fetched: it.Fetched,
+					rev:     rev,
+				}
+			}
+			s.allLoaded = complete
+		}
+	}
+	return s
 }
 
 // SetLanes changes how many requests may run at once. A lane already in
@@ -133,51 +180,172 @@ func (s *Shelf) Read(ctx context.Context, key string, freshFor time.Duration, fo
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	snap, ok := s.snapshot(key)
 	now := s.now()
-	e := entryOf(key, snap, ok, now, freshFor)
+
+	if !force {
+		s.mu.RLock()
+		if rec := s.mem[key]; rec != nil {
+			if _, busy := s.inflight[key]; busy {
+				e := entryOf(key, rec, now, freshFor)
+				e.Refreshing = true
+				s.mu.RUnlock()
+				return e
+			}
+			fresh := len(rec.body) > 0 && !rec.fetched.IsZero() && now.Sub(rec.fetched) < freshFor
+			inBackoff := rec.err != nil && now.Sub(rec.tried) < s.backoff
+			if fresh || inBackoff {
+				e := entryOf(key, rec, now, freshFor)
+				s.mu.RUnlock()
+				return e
+			}
+		}
+		s.mu.RUnlock()
+	}
+
+	s.ensureLoaded(key)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	live := s.mem[key]
 	if _, busy := s.inflight[key]; busy {
 		if force {
 			s.again[key] = true
 		}
+		var e Entry
+		if live != nil {
+			e = entryOf(key, live, now, freshFor)
+		} else {
+			e = Entry{Key: key}
+		}
 		e.Refreshing = true
 		return e
 	}
-	live := s.mem[key]
 	stale := force || live == nil || len(live.body) == 0 || live.fetched.IsZero() || now.Sub(live.fetched) >= freshFor
 	if !stale {
-		return entryOf(key, *live, true, now, freshFor)
+		return entryOf(key, live, now, freshFor)
 	}
 	if !force && live != nil && live.err != nil && now.Sub(live.tried) < s.backoff {
-		return entryOf(key, *live, true, now, freshFor)
+		return entryOf(key, live, now, freshFor)
 	}
 	if s.root.Err() != nil || ctx.Err() != nil {
-		return e
+		if live != nil {
+			return entryOf(key, live, now, freshFor)
+		}
+		return Entry{Key: key}
 	}
 	if live == nil {
 		live = &record{}
 		s.mem[key] = live
+		delete(s.missed, key)
 	}
 	live.tried = now
 	f := &flight{done: make(chan struct{}), foreground: foreground}
 	s.inflight[key] = f
 	etag := live.etag
-	e = entryOf(key, *live, true, now, freshFor)
+	e := entryOf(key, live, now, freshFor)
 	e.Refreshing = true
 	go s.run(ctx, key, etag, f, fetch)
 	return e
 }
 
+// FastRead returns the cached entry without allocating a fetch closure
+// when the key is already fresh, in flight, or within its error backoff.
+func (s *Shelf) FastRead(key string, freshFor time.Duration) (Entry, bool) {
+	now := s.now()
+	s.mu.RLock()
+	rec := s.mem[key]
+	if rec == nil {
+		s.mu.RUnlock()
+		return Entry{}, false
+	}
+	if _, busy := s.inflight[key]; busy {
+		e := entryOf(key, rec, now, freshFor)
+		e.Refreshing = true
+		s.mu.RUnlock()
+		return e, true
+	}
+	if (len(rec.body) > 0 && !rec.fetched.IsZero() && now.Sub(rec.fetched) < freshFor) ||
+		(rec.err != nil && now.Sub(rec.tried) < s.backoff) {
+		e := entryOf(key, rec, now, freshFor)
+		s.mu.RUnlock()
+		return e, true
+	}
+	s.mu.RUnlock()
+	return Entry{}, false
+}
+
+// NeedsPrefetch reports whether key is missing or stale and not already in flight.
+func (s *Shelf) NeedsPrefetch(key string, freshFor time.Duration) bool {
+	now := s.now()
+	s.mu.RLock()
+	rec := s.mem[key]
+	if rec != nil {
+		if _, busy := s.inflight[key]; busy {
+			s.mu.RUnlock()
+			return false
+		}
+		if (len(rec.body) > 0 && !rec.fetched.IsZero() && now.Sub(rec.fetched) < freshFor) ||
+			(rec.err != nil && now.Sub(rec.tried) < s.backoff) {
+			s.mu.RUnlock()
+			return false
+		}
+	}
+	s.mu.RUnlock()
+	return true
+}
+
+// Prefetch starts a background refresh for key only when it is missing or
+// older than freshFor. Fresh or in-flight keys return immediately without
+// taking a write lock.
+func (s *Shelf) Prefetch(ctx context.Context, key string, freshFor time.Duration, fetch Fetch) {
+	if !s.NeedsPrefetch(key, freshFor) {
+		return
+	}
+	s.Read(ctx, key, freshFor, false, false, fetch)
+}
+
 // Peek returns whatever is stored and does not fetch.
 func (s *Shelf) Peek(key string) Entry {
-	snap, ok := s.snapshot(key)
-	if !ok {
+	s.mu.RLock()
+	if rec := s.mem[key]; rec != nil {
+		e := entryOf(key, rec, s.now(), time.Hour)
+		s.mu.RUnlock()
+		return e
+	}
+	if s.allLoaded || s.missed[key] {
+		s.mu.RUnlock()
 		return Entry{Key: key}
 	}
-	return entryOf(key, snap, true, s.now(), time.Hour)
+	s.mu.RUnlock()
+
+	s.ensureLoaded(key)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if rec := s.mem[key]; rec != nil {
+		return entryOf(key, rec, s.now(), time.Hour)
+	}
+	return Entry{Key: key}
+}
+
+// Has reports whether key already has a non-empty cached body.
+func (s *Shelf) Has(key string) bool {
+	s.mu.RLock()
+	if rec := s.mem[key]; rec != nil {
+		ok := len(rec.body) > 0
+		s.mu.RUnlock()
+		return ok
+	}
+	if s.allLoaded || s.missed[key] {
+		s.mu.RUnlock()
+		return false
+	}
+	s.mu.RUnlock()
+
+	s.ensureLoaded(key)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec := s.mem[key]
+	return rec != nil && len(rec.body) > 0
 }
 
 // Seed stores body when the key has no body yet, with no fetch time, so
@@ -187,9 +355,7 @@ func (s *Shelf) Seed(key string, body []byte) {
 	if len(body) == 0 {
 		return
 	}
-	if snap, ok := s.snapshot(key); ok && len(snap.body) > 0 {
-		return
-	}
+	s.ensureLoaded(key)
 	s.mu.Lock()
 	live := s.mem[key]
 	if live != nil && len(live.body) > 0 {
@@ -200,6 +366,7 @@ func (s *Shelf) Seed(key string, body []byte) {
 		live = &record{}
 		s.mem[key] = live
 	}
+	delete(s.missed, key)
 	live.body = append([]byte(nil), body...)
 	live.etag = ""
 	live.fetched = time.Time{}
@@ -213,16 +380,148 @@ func (s *Shelf) Seed(key string, body []byte) {
 	s.notify(key, true)
 }
 
-// Settle waits until no refresh is running.
+// SeedBatch stores any entries whose keys do not yet have a body and
+// flushes them to the backing store in one batched background write.
+func (s *Shelf) SeedBatch(entries []StoredEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	s.mu.RLock()
+	needLoad := !s.allLoaded && s.store != nil
+	var toCheck []StoredEntry
+	for _, it := range entries {
+		if it.Key == "" || len(it.Body) == 0 {
+			continue
+		}
+		if rec := s.mem[it.Key]; rec != nil && len(rec.body) > 0 {
+			continue
+		}
+		toCheck = append(toCheck, it)
+	}
+	s.mu.RUnlock()
+	if len(toCheck) == 0 {
+		return
+	}
+	if needLoad {
+		for _, it := range toCheck {
+			s.ensureLoaded(it.Key)
+		}
+	}
+
+	s.mu.Lock()
+	var keys []string
+	for _, it := range toCheck {
+		live := s.mem[it.Key]
+		if live != nil && len(live.body) > 0 {
+			continue
+		}
+		if live == nil {
+			live = &record{}
+			s.mem[it.Key] = live
+		}
+		delete(s.missed, it.Key)
+		live.body = append([]byte(nil), it.Body...)
+		live.etag = ""
+		live.fetched = time.Time{}
+		live.err = nil
+		if live.rev == 0 {
+			live.rev = 1
+		}
+		live.seq++
+		keys = append(keys, it.Key)
+	}
+	if len(keys) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	store := s.store
+	if store == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.flushing == 0 {
+		s.flushDone = make(chan struct{})
+	}
+	s.flushing++
+	s.mu.Unlock()
+
+	go func() {
+		defer s.endFlush()
+		s.flushBatch(keys)
+	}()
+}
+
+func (s *Shelf) endFlush() {
+	s.mu.Lock()
+	s.flushing--
+	if s.flushing == 0 && s.flushDone != nil {
+		close(s.flushDone)
+		s.flushDone = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *Shelf) flushBatch(keys []string) {
+	type snapSeq struct {
+		entry StoredEntry
+		seq   int
+	}
+	s.mu.RLock()
+	store := s.store
+	if store == nil {
+		s.mu.RUnlock()
+		return
+	}
+	snaps := make([]snapSeq, 0, len(keys))
+	batch := make([]StoredEntry, 0, len(keys))
+	for _, key := range keys {
+		rec := s.mem[key]
+		if rec == nil || len(rec.body) == 0 {
+			continue
+		}
+		se := StoredEntry{Key: key, Body: rec.body, Fetched: rec.fetched, ETag: rec.etag}
+		snaps = append(snaps, snapSeq{entry: se, seq: rec.seq})
+		batch = append(batch, se)
+	}
+	s.mu.RUnlock()
+	if len(batch) == 0 {
+		return
+	}
+
+	if bs, ok := store.(BatchStore); ok {
+		_ = bs.SaveBatch(batch)
+	} else {
+		for _, se := range batch {
+			_ = store.Save(se.Key, se.Body, se.Fetched, se.ETag)
+		}
+	}
+
+	var staleKeys []string
+	s.mu.RLock()
+	for _, sn := range snaps {
+		if rec := s.mem[sn.entry.Key]; rec != nil && rec.seq != sn.seq {
+			staleKeys = append(staleKeys, sn.entry.Key)
+		}
+	}
+	s.mu.RUnlock()
+	for _, key := range staleKeys {
+		s.flush(key)
+	}
+}
+
+// Settle waits until no refresh or background save is running.
 func (s *Shelf) Settle(ctx context.Context) error {
 	for {
-		s.mu.Lock()
+		s.mu.RLock()
 		var ch <-chan struct{}
 		for _, f := range s.inflight {
 			ch = f.done
 			break
 		}
-		s.mu.Unlock()
+		if ch == nil && s.flushing > 0 {
+			ch = s.flushDone
+		}
+		s.mu.RUnlock()
 		if ch == nil {
 			return nil
 		}
@@ -275,10 +574,10 @@ func (s *Shelf) after(key string, f *flight, fetch Fetch, err error, changed boo
 }
 
 func (s *Shelf) notify(key string, changed bool) {
-	s.mu.Lock()
+	s.mu.RLock()
 	closed := s.closed
 	fn := s.onUp
-	s.mu.Unlock()
+	s.mu.RUnlock()
 	if closed || fn == nil {
 		return
 	}
@@ -295,6 +594,7 @@ func (s *Shelf) finish(key string, res Result, err error) bool {
 		rec = &record{}
 		s.mem[key] = rec
 	}
+	delete(s.missed, key)
 	if err != nil {
 		rec.err = err
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
@@ -347,71 +647,63 @@ func (s *Shelf) finish(key string, res Result, err error) bool {
 // thing on disk.
 func (s *Shelf) flush(key string) {
 	for {
-		s.mu.Lock()
+		s.mu.RLock()
 		rec := s.mem[key]
 		if rec == nil || len(rec.body) == 0 {
-			s.mu.Unlock()
+			s.mu.RUnlock()
 			return
 		}
-		body := append([]byte(nil), rec.body...)
+		body := rec.body
 		fetched, etag, seq := rec.fetched, rec.etag, rec.seq
 		store := s.store
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		if store != nil {
 			_ = store.Save(key, body, fetched, etag)
 		}
-		s.mu.Lock()
+		s.mu.RLock()
 		rec = s.mem[key]
 		stale := rec != nil && rec.seq != seq
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		if !stale {
 			return
 		}
 	}
 }
 
-func (s *Shelf) snapshot(key string) (record, bool) {
-	s.mu.Lock()
-	if rec := s.mem[key]; rec != nil {
-		cp := copyRec(rec)
-		s.mu.Unlock()
-		return cp, true
+func (s *Shelf) ensureLoaded(key string) {
+	s.mu.RLock()
+	if s.mem[key] != nil || s.allLoaded || s.missed[key] || s.store == nil {
+		s.mu.RUnlock()
+		return
 	}
-	s.mu.Unlock()
-	if s.store == nil {
-		return record{}, false
-	}
-	body, fetched, etag, ok, err := s.store.Load(key)
-	if err != nil || !ok {
-		return record{}, false
+	store := s.store
+	s.mu.RUnlock()
+
+	body, fetched, etag, ok, err := store.Load(key)
+	if err != nil {
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if rec := s.mem[key]; rec != nil {
-		return copyRec(rec), true
+	if s.mem[key] != nil {
+		return
+	}
+	if !ok {
+		s.missed[key] = true
+		return
 	}
 	rev := 0
 	if len(body) > 0 {
 		rev = 1
 	}
-	rec := &record{body: body, etag: etag, fetched: fetched, rev: rev}
-	s.mem[key] = rec
-	return copyRec(rec), true
+	s.mem[key] = &record{body: body, etag: etag, fetched: fetched, rev: rev}
+	delete(s.missed, key)
 }
 
-func copyRec(rec *record) record {
-	cp := *rec
-	cp.body = append([]byte(nil), rec.body...)
-	return cp
-}
-
-func entryOf(key string, rec record, ok bool, now time.Time, freshFor time.Duration) Entry {
-	if !ok {
-		return Entry{Key: key}
-	}
+func entryOf(key string, rec *record, now time.Time, freshFor time.Duration) Entry {
 	return Entry{
 		Key:       key,
-		Body:      append([]byte(nil), rec.body...),
+		Body:      rec.body,
 		ETag:      rec.etag,
 		FetchedAt: rec.fetched,
 		Rev:       rec.rev,

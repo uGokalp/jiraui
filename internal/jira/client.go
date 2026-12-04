@@ -86,8 +86,8 @@ func transport(caFile string) (*http.Transport, error) {
 	t.TLSHandshakeTimeout = 12 * time.Second
 	t.ResponseHeaderTimeout = 40 * time.Second
 	t.ExpectContinueTimeout = time.Second
-	t.MaxIdleConns = 8
-	t.MaxIdleConnsPerHost = 8
+	t.MaxIdleConns = 16
+	t.MaxIdleConnsPerHost = 16
 	t.IdleConnTimeout = 90 * time.Second
 	if os.Getenv("KITE_HTTP1") == "1" {
 		t.ForceAttemptHTTP2 = false
@@ -111,13 +111,25 @@ func transport(caFile string) (*http.Transport, error) {
 	return t, nil
 }
 
-func (c *Client) endpoint(path string, q url.Values) (string, error) {
-	u, err := url.Parse(c.Base + path)
-	if err != nil {
-		return "", err
+func (c *Client) endpoint(path string, q url.Values) string {
+	if len(q) == 0 {
+		return c.Base + path
 	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
+	return c.Base + path + "?" + q.Encode()
+}
+
+func readLimited(r io.Reader, contentLen, limit int64) ([]byte, error) {
+	lr := io.LimitReader(r, limit)
+	if contentLen > 0 {
+		n := contentLen
+		if n > limit {
+			n = limit
+		}
+		buf := bytes.NewBuffer(make([]byte, 0, n))
+		_, err := buf.ReadFrom(lr)
+		return buf.Bytes(), err
+	}
+	return io.ReadAll(lr)
 }
 
 type fetched struct {
@@ -127,10 +139,7 @@ type fetched struct {
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, etag string) (fetched, error) {
-	raw, err := c.endpoint(path, q)
-	if err != nil {
-		return fetched{}, err
-	}
+	raw := c.endpoint(path, q)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return fetched{}, err
@@ -162,7 +171,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, etag string
 		}
 		return fetched{etag: et, code: resp.StatusCode}, nil
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	body, readErr := readLimited(resp.Body, resp.ContentLength, 8<<20)
 	_, _ = io.Copy(io.Discard, resp.Body)
 	out := fetched{body: body, etag: resp.Header.Get("ETag"), code: resp.StatusCode}
 	if resp.StatusCode == http.StatusUnauthorized {

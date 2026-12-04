@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -16,7 +14,7 @@ func (a *App) boardPage(c *ui.Context, k *colors, r *ui.Route) {
 	force := a.refreshPage
 	a.refreshPage = false
 	sprints, e := a.sprints(id, force)
-	name := a.names[fmt.Sprintf("board:%d", id)]
+	name := a.names["board:"+strconv.Itoa(id)]
 	if name == "" {
 		name = "Board"
 	}
@@ -100,17 +98,21 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 	a.refreshPage = false
 	// Warm the sprint list so the title and goal are on hand. The board id
 	// is unknown until a board fetch has run; the sidebar already asks for it.
-	a.boards(false)
-	for _, b := range a.knownBoards() {
-		a.sprints(b, force)
+	cb, _ := a.boardsCached(false)
+	for i, bid := range cb.ids {
+		a.sprintsByKey(bid, cb.sprintKeys[i], force)
 	}
-	name := a.names[fmt.Sprintf("sprint:%d", id)]
+	info := a.sprintInfo[id]
+	name := info.name
+	if name == "" {
+		name = a.names["sprint:"+strconv.Itoa(id)]
+	}
 	if name == "" {
 		name = "Sprint"
 	}
 	r.Title(name)
-	goal, state := a.sprintMeta(id)
-	page, e := a.loadSprint(id, 1, force)
+	goal, state := info.goal, info.state
+	cs, e := a.loadSprintCached(id, 1, force)
 	a.freshBar(c, k, e)
 	ui.Column(c).Padding(14, 16, 8, 16).Gap(2).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -124,54 +126,32 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 			ui.Text(c, goal).FontSize(13).TextColor(k.textMuted)
 		}
 	})
-	if len(page.Issues) == 0 && e.Refreshing {
+	if len(cs.page.Issues) == 0 && e.Refreshing {
 		skeletons(c, k, 4)
 		return
 	}
-	if len(page.Issues) == 0 && e.Err != nil {
+	if len(cs.page.Issues) == 0 && e.Err != nil {
 		a.errorState(c, k, e.Err)
 		return
 	}
-	a.board(c, k, page.Issues)
+	a.boardColumns(c, k, cs.cols)
 }
 
 func (a *App) knownBoards() []int {
-	if a.shelf == nil {
-		return nil
-	}
-	e := a.shelf.Peek("boards")
-	if len(e.Body) == 0 {
-		return nil
-	}
-	var boards []jira.Board
-	if err := json.Unmarshal(e.Body, &boards); err != nil {
-		return nil
-	}
-	ids := make([]int, len(boards))
-	for i, b := range boards {
-		ids[i] = b.ID
-	}
-	return ids
+	cb, _ := a.boardsCached(false)
+	return cb.ids
 }
 
 func (a *App) sprintMeta(id int) (goal, state string) {
-	for _, b := range a.knownBoards() {
-		e := a.shelf.Peek(fmt.Sprintf("board:%d:sprints", b))
-		var list []jira.Sprint
-		if json.Unmarshal(e.Body, &list) != nil {
-			continue
-		}
-		for _, s := range list {
-			if s.ID == id {
-				return s.Goal, s.State
-			}
-		}
-	}
-	return "", ""
+	info := a.sprintInfo[id]
+	return info.goal, info.state
 }
 
 func (a *App) board(c *ui.Context, k *colors, issues []jira.Issue) {
-	cols := groupIssues(issues)
+	a.boardColumns(c, k, groupIssues(issues))
+}
+
+func (a *App) boardColumns(c *ui.Context, k *colors, cols []column) {
 	// Stretch the columns to the viewport. A horizontal scroll centers a
 	// child that is taller than it, which hid the column titles above the
 	// window and left the cards with nothing to scroll.
@@ -187,50 +167,47 @@ type column struct {
 	issues         []jira.Issue
 }
 
+var boardColumnOrder = [...]string{"To Do", "In Progress", "In Review", "Done"}
+
 func groupIssues(issues []jira.Issue) []column {
-	order := []string{"To Do", "In Progress", "In Review", "Done"}
-	seen := map[string]bool{}
-	var names []string
-	for _, iss := range issues {
-		name := iss.Status
+	if len(issues) == 0 {
+		return nil
+	}
+	counts := make(map[string]int, 6)
+	extra := make([]string, 0, 4)
+	for i := range issues {
+		name := issues[i].Status
 		if name == "" {
 			name = "No status"
 		}
-		if !seen[name] {
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
-	var ordered []string
-	used := map[string]bool{}
-	for _, n := range order {
-		if seen[n] {
-			ordered = append(ordered, n)
-			used[n] = true
-		}
-	}
-	for _, n := range names {
-		if !used[n] {
-			ordered = append(ordered, n)
-		}
-	}
-	names = ordered
-	cols := make([]column, len(names))
-	for i, n := range names {
-		cols[i] = column{name: n}
-	}
-	for _, iss := range issues {
-		name := iss.Status
-		if name == "" {
-			name = "No status"
-		}
-		for i := range cols {
-			if cols[i].name == name {
-				cols[i].issues = append(cols[i].issues, iss)
-				cols[i].category = iss.StatusCategory
-				break
+		if _, ok := counts[name]; !ok {
+			if name != "To Do" && name != "In Progress" && name != "In Review" && name != "Done" {
+				extra = append(extra, name)
 			}
 		}
+		counts[name]++
+	}
+	cols := make([]column, 0, len(counts))
+	idx := make(map[string]int, len(counts))
+	for _, n := range boardColumnOrder {
+		if cnt := counts[n]; cnt > 0 {
+			idx[n] = len(cols)
+			cols = append(cols, column{name: n, issues: make([]jira.Issue, 0, cnt)})
+		}
+	}
+	for _, n := range extra {
+		idx[n] = len(cols)
+		cols = append(cols, column{name: n, issues: make([]jira.Issue, 0, counts[n])})
+	}
+	for i := range issues {
+		iss := issues[i]
+		name := iss.Status
+		if name == "" {
+			name = "No status"
+		}
+		col := &cols[idx[name]]
+		col.issues = append(col.issues, iss)
+		col.category = iss.StatusCategory
 	}
 	return cols
 }
@@ -242,15 +219,15 @@ func (a *App) column(c *ui.Context, k *colors, name, category string, issues []j
 		ui.Row(c).Padding(2, 6, 8, 6).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(fg)
 			ui.Text(c, name).FontSize(12).FontWeight(650).TextColor(k.text)
-			ui.Text(c, fmt.Sprintf("%d", len(issues))).FontSize(12).TextColor(k.textFaint)
+			ui.Text(c, strconv.Itoa(len(issues))).FontSize(12).TextColor(k.textFaint)
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Gap(8).Children(func() {
 				if len(issues) == 0 {
 					ui.Text(c, "Nothing here").FontSize(12).TextColor(k.textFaint).Padding(8, 6)
 				}
-				for _, iss := range issues {
-					a.card(c, k, iss)
+				for i := range issues {
+					a.card(c, k, issues[i])
 				}
 			})
 		})
