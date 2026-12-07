@@ -68,6 +68,7 @@ func initSampleSeeds() {
 		{"BILL-24", "Statement PDF skips the last row", "In Progress", "indeterminate", "Bug", "Highest", "soko", "Sam Okonkwo", "BILL", "Billing", 12},
 		{"BILL-25", "Dunning emails go out twice", "To Do", "new", "Bug", "High", "mchen", "Mira Chen", "BILL", "Billing", 12},
 		{"BILL-26", "Archive closed invoices after a year", "Done", "done", "Task", "Low", "pshah", "Priya Shah", "BILL", "Billing", 11},
+		{"PLAT-100", "Ledger exports you can trust", "In Progress", "indeterminate", "Epic", "High", "oblake", "Owen Blake", "PLAT", "Platform Core", 0},
 	}
 	out := make([]seed, len(rows))
 	for i, r := range rows {
@@ -82,12 +83,48 @@ func initSampleSeeds() {
 		}
 		out[i] = seed{Issue: iss, Sprint: r.sprint}
 	}
-	out[0].Description = "The ledger export runs for a few minutes, then the worker disappears and the file is left half written. On a small ledger it finishes. On the October ledger it dies after the tax lines, with nothing useful in the log.\n\nThe same job from a laptop on the office network is fine, which makes the timeout on the far side of the proxy the likely cause. Keep the last finished file on screen while a retry runs, and surface the worker's last line."
+	out[0].Description = `The ledger export runs for a few minutes, then the worker disappears and the file is left half written. On a small ledger it finishes. On the *October ledger* it dies after the tax lines, with nothing useful in the log.
+
+h3. Steps to reproduce
+# Open *Billing → Exports* and pick the October ledger.
+# Start a full export with {{format=csv}}.
+# Wait about four minutes.
+
+h3. What we know
+* The same job from a laptop on the office network is fine.
+* The timeout on the far side of the proxy is the likely cause.
+** It closes idle connections after 240 seconds.
+
+||Ledger||Rows||Result||
+|September|41,200|(/) finishes|
+|October|118,900|(x) stalls after tax lines|
+
+{code:go}
+if err := w.Flush(); err != nil {
+	return fmt.Errorf("export: %w", err)
+}
+{code}
+
+{note}Keep the last finished file on screen while a retry runs, and surface the worker's last line.{note}`
 	out[0].Labels = []string{"export", "perf"}
 	out[0].Comments = []Comment{
-		{ID: "1", Author: "Owen Blake", Body: "I can reproduce it with the October ledger. The worker log ends mid-line.", Created: base.Add(-2 * time.Hour)},
-		{ID: "2", Author: "Mira Chen", Body: "Leaving the previous file in place until the new one is complete. The screen should not go blank while it retries.", Created: base.Add(-30 * time.Minute)},
+		{ID: "1", Author: "Owen Blake", Body: "I can reproduce it with the October ledger. The worker log ends mid-line:\n{noformat}2026-11-04 14:02:11 export: wrote tax lines (118900 rows){noformat}", Created: base.Add(-2 * time.Hour)},
+		{ID: "2", Author: "Mira Chen", Body: "Leaving the previous file in place until the new one is complete. [~oblake] can you check the proxy's idle timeout? The screen should _not_ go blank while it retries.", Created: base.Add(-30 * time.Minute)},
 	}
+	out[0].Components = []string{"Exports", "Workers"}
+	out[0].FixVersions = []string{"2.4"}
+	out[0].Due = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	out[0].Estimate, out[0].Remaining, out[0].Spent = "2d", "1d 2h", "6h"
+	out[0].EstimateSec, out[0].SpentSec = 57600, 21600
+	out[0].StoryPoints = "5"
+	out[0].EpicKey = "PLAT-100"
+	out[0].Links = []IssueLink{
+		{Relation: "is blocked by", IssueRef: IssueRef{Key: "PLAT-131"}},
+		{Relation: "relates to", IssueRef: IssueRef{Key: "PLAT-163"}},
+	}
+	out[0].Extra = []Field{{Name: "Requirement Status", Value: "NOK"}, {Name: "Team", Value: "Payments"}}
+	out[len(out)-1].EpicName = "Ledger exports"
+	out[len(out)-1].Description = "Every export finishes or says why it did not."
 	out[0].CommentTotal = 2
 	out[24].Description = "A credit note with two tax rates writes each rate twice on the PDF and in the CSV. The totals in the database are right."
 	out[24].Comments = []Comment{

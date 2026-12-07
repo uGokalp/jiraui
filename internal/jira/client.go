@@ -240,7 +240,8 @@ func (c *Client) Issue(ctx context.Context, key, etag string) (Issue, string, bo
 		return Issue{}, "", false, ErrNotFound
 	}
 	q := url.Values{}
-	q.Set("fields", fields)
+	q.Set("fields", "*all")
+	q.Set("expand", "names")
 	res, err := c.get(ctx, apiRoot+"/issue/"+url.PathEscape(key), q, etag)
 	if err != nil || res.code == http.StatusNotModified {
 		return Issue{}, res.etag, res.code == http.StatusNotModified, err
@@ -286,14 +287,37 @@ func (c *Client) Filters(ctx context.Context, etag string) ([]Filter, string, bo
 }
 
 func (c *Client) Boards(ctx context.Context, etag string) ([]Board, string, bool, error) {
-	q := url.Values{}
-	q.Set("maxResults", "50")
-	res, err := c.get(ctx, agileRoot+"/board", q, etag)
-	if err != nil || res.code == http.StatusNotModified {
-		return nil, res.etag, res.code == http.StatusNotModified, err
+	var all []Board
+	var gotETag string
+	for start, n := 0, 0; n < 20; n++ {
+		q := url.Values{}
+		q.Set("maxResults", "50")
+		q.Set("startAt", strconv.Itoa(start))
+		useETag := ""
+		if n == 0 {
+			useETag = etag
+		}
+		res, err := c.get(ctx, agileRoot+"/board", q, useETag)
+		if err != nil {
+			return nil, res.etag, false, err
+		}
+		if n == 0 && res.code == http.StatusNotModified {
+			return nil, res.etag, true, nil
+		}
+		list, last, err := parseBoards(res.body)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if n == 0 {
+			gotETag = res.etag
+		}
+		all = append(all, list...)
+		start += len(list)
+		if last || len(list) < 50 {
+			break
+		}
 	}
-	list, err := parseBoards(res.body)
-	return list, res.etag, false, err
+	return all, gotETag, false, nil
 }
 
 func (c *Client) Sprints(ctx context.Context, boardID int, etag string) ([]Sprint, string, bool, error) {

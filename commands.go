@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,18 +53,19 @@ var (
 			t.Router.Push("/work")
 		}
 	}}
-	cmdSlow   = command{Title: "Simulate a Slow Site", Run: func(a *App) { a.toggleSlow() }}
-	cmdLight  = command{Title: "Appearance: Light", Run: func(a *App) { a.setAppearance("light") }}
-	cmdDark   = command{Title: "Appearance: Dark", Run: func(a *App) { a.setAppearance("dark") }}
-	cmdSystem = command{Title: "Appearance: System", Run: func(a *App) { a.setAppearance("") }}
-	cmdNext   = command{Title: "Next Tab", Accel: "Ctrl+Tab", Keys: "⌃⇥", Run: func(a *App) { a.cycleTab(1) }}
-	cmdPrev   = command{Title: "Previous Tab", Accel: "Ctrl+Shift+Tab", Keys: "⌃⇧⇥", Run: func(a *App) { a.cycleTab(-1) }}
+	cmdUpdates = command{Title: "Check for Updates…", Run: func(a *App) { updater.CheckForUpdates() }}
+	cmdSlow    = command{Title: "Simulate a Slow Site", Run: func(a *App) { a.toggleSlow() }}
+	cmdLight   = command{Title: "Appearance: Light", Run: func(a *App) { a.setAppearance("light") }}
+	cmdDark    = command{Title: "Appearance: Dark", Run: func(a *App) { a.setAppearance("dark") }}
+	cmdSystem  = command{Title: "Appearance: System", Run: func(a *App) { a.setAppearance("") }}
+	cmdNext    = command{Title: "Next Tab", Accel: "Ctrl+Tab", Keys: "⌃⇥", Run: func(a *App) { a.cycleTab(1) }}
+	cmdPrev    = command{Title: "Previous Tab", Accel: "Ctrl+Shift+Tab", Keys: "⌃⇧⇥", Run: func(a *App) { a.cycleTab(-1) }}
 )
 
 var paletteCommands = []*command{
 	&cmdNewTab, &cmdCloseTab, &cmdRefresh, &cmdBack, &cmdForward, &cmdSearch,
 	&cmdSidebar, &cmdSettings, &cmdWork, &cmdSlow, &cmdLight, &cmdDark, &cmdSystem,
-	&cmdNext, &cmdPrev,
+	&cmdNext, &cmdPrev, &cmdUpdates,
 }
 
 func init() {
@@ -94,9 +96,15 @@ func (a *App) menu() *mygo.Menu {
 		})
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
+		{Label: "Kite", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout}, item(&cmdUpdates), mygo.Separator(),
+			item(&cmdSettings), mygo.Separator(),
+			{Role: mygo.RoleServices}, mygo.Separator(),
+			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
 		{Label: "File", Submenu: []*mygo.MenuItem{
-			item(&cmdNewTab), item(&cmdCloseTab), mygo.Separator(), item(&cmdSettings),
+			item(&cmdNewTab), item(&cmdCloseTab),
 		}},
 		{Label: "Edit", Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(),

@@ -1,8 +1,15 @@
 {
   "name": "Kite",
   "identifier": "dev.kite.jira",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "copyright": "Copyright © 2026 Umur Gokalp",
   "out": "build",
-  "macos": { "minimumSystemVersion": "13.0" }
+  "macos": {
+    "minimumSystemVersion": "13.0"
+  },
+  "updates": {
+    "publicKey": "BdEdrL9q2nFJlAVw7fHG5Dt+Llg+faEQGQPMa8WgJrE=",
+    "github": "uGokalp/jiraui",
+    "privateKey": "~/Library/Application Support/mygo/update-keys/mygo-update.key"
+  }
 }

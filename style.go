@@ -14,7 +14,7 @@ type colors struct {
 	panelBorder, panelSel      ui.Color
 	glassTint, backdrop        ui.Color
 	line                       ui.Color
-	accent                     ui.Color
+	accent, epic               ui.Color
 	good, warn, bad, neutral   ui.Color
 }
 
@@ -34,8 +34,8 @@ var lightColors = colors{
 	glassTint:   ui.RGBA(255, 255, 255, 0.42),
 	backdrop:    ui.RGBA(0, 0, 0, 0.12),
 	line:        ui.RGBA(0, 0, 0, 0.08),
-	accent:      ui.Hex("#5e6ad2"),
-	good:        ui.Hex("#248a3d"), warn: ui.Hex("#b25000"), bad: ui.Hex("#d70015"), neutral: ui.Hex("#8e8e93"),
+	accent:      ui.Hex("#5e6ad2"), epic: ui.Hex("#8250df"),
+	good: ui.Hex("#248a3d"), warn: ui.Hex("#b25000"), bad: ui.Hex("#d70015"), neutral: ui.Hex("#8e8e93"),
 }
 
 var darkColors = colors{
@@ -54,8 +54,8 @@ var darkColors = colors{
 	glassTint:   ui.RGBA(40, 40, 42, 0.45),
 	backdrop:    ui.RGBA(0, 0, 0, 0.35),
 	line:        ui.RGBA(255, 255, 255, 0.1),
-	accent:      ui.Hex("#828fff"),
-	good:        ui.Hex("#30d158"), warn: ui.Hex("#ff9f0a"), bad: ui.Hex("#ff453a"), neutral: ui.Hex("#8e8e93"),
+	accent:      ui.Hex("#828fff"), epic: ui.Hex("#b392f0"),
+	good: ui.Hex("#30d158"), warn: ui.Hex("#ff9f0a"), bad: ui.Hex("#ff453a"), neutral: ui.Hex("#8e8e93"),
 }
 
 // frameColors is the palette for the frame being built. The accent follows
@@ -95,6 +95,8 @@ func typeColor(k *colors, kind string) ui.Color {
 		return k.bad
 	case "Story":
 		return k.accent
+	case "Epic":
+		return k.epic
 	default:
 		return k.good
 	}

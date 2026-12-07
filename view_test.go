@@ -397,3 +397,41 @@ func TestNewTab(t *testing.T) {
 		t.Fatalf("tabs %d", len(a.tabs))
 	}
 }
+
+func TestSidebarHidesChosenItems(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	for _, name := range []string{"Billing", "Billing November", "In review"} {
+		if !tt.HasText(name) {
+			t.Fatalf("%q missing before hiding\n%s", name, strings.Join(tt.Texts(), "\n"))
+		}
+	}
+	a.setHidden(hiddenItems{Projects: []string{"BILL"}, Boards: []int{8}, Filters: []string{"2"}})
+	show(t, tt, a)
+	for _, name := range []string{"Billing", "Billing November", "In review"} {
+		if tt.HasText(name) {
+			t.Fatalf("%q still in the sidebar", name)
+		}
+	}
+	if !tt.HasText("Platform Core") || !tt.HasText("Platform 42") || !tt.HasText("Open bugs") {
+		t.Fatalf("kept items went missing\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+}
+
+func TestIssueShowsDetailsAndActivity(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/issue/PLAT-128")
+	tt := ui.NewTester(a.view, 1280, 1400)
+	show(t, tt, a)
+	tt.Advance(time.Second)
+	show(t, tt, a)
+	for _, want := range []string{"Reporter", "Owen Blake", "Story points", "PLAT-100", "Platform 42", "Requirement Status", "NOK", "Components", "Exports, Workers", "Time tracking", "Activity", "Linked issues", "is blocked by", "Steps to reproduce"} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q missing\n%s", want, strings.Join(tt.Texts(), "\n"))
+		}
+	}
+	if tt.HasText("h3. Steps to reproduce") || tt.HasText("{code:go}") {
+		t.Fatal("wiki markup shown raw")
+	}
+}

@@ -100,7 +100,9 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 	// is unknown until a board fetch has run; the sidebar already asks for it.
 	cb, _ := a.boardsCached(false)
 	for i, bid := range cb.ids {
-		a.sprintsByKey(bid, cb.sprintKeys[i], force)
+		if !a.boardHidden(bid) {
+			a.sprintsByKey(bid, cb.sprintKeys[i], force)
+		}
 	}
 	info := a.sprintInfo[id]
 	name := info.name

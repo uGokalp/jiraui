@@ -255,7 +255,70 @@ type rawIssue struct {
 			Comments []rawComment `json:"comments"`
 			Total    int          `json:"total"`
 		} `json:"comment"`
+		Resolution   *rawNamed   `json:"resolution"`
+		Components   []rawNamed  `json:"components"`
+		FixVersions  []rawNamed  `json:"fixVersions"`
+		Versions     []rawNamed  `json:"versions"`
+		DueDate      string      `json:"duedate"`
+		Environment  description `json:"environment"`
+		TimeTracking struct {
+			OriginalEstimate        string `json:"originalEstimate"`
+			RemainingEstimate       string `json:"remainingEstimate"`
+			TimeSpent               string `json:"timeSpent"`
+			OriginalEstimateSeconds int    `json:"originalEstimateSeconds"`
+			TimeSpentSeconds        int    `json:"timeSpentSeconds"`
+		} `json:"timetracking"`
+		Parent     *rawRef   `json:"parent"`
+		Subtasks   []rawRef  `json:"subtasks"`
+		IssueLinks []rawLink `json:"issuelinks"`
 	} `json:"fields"`
+}
+
+type rawNamed struct {
+	Name string `json:"name"`
+}
+
+func names(list []rawNamed) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, n := range list {
+		if n.Name != "" {
+			out = append(out, n.Name)
+		}
+	}
+	return out
+}
+
+type rawRef struct {
+	Key    string `json:"key"`
+	Fields struct {
+		Summary string `json:"summary"`
+		Status  struct {
+			Name           string `json:"name"`
+			StatusCategory struct {
+				Key string `json:"key"`
+			} `json:"statusCategory"`
+		} `json:"status"`
+		IssueType rawNamed `json:"issuetype"`
+	} `json:"fields"`
+}
+
+func (r rawRef) ref() IssueRef {
+	return IssueRef{
+		Key: r.Key, Summary: r.Fields.Summary, Type: r.Fields.IssueType.Name,
+		Status: r.Fields.Status.Name, StatusCategory: r.Fields.Status.StatusCategory.Key,
+	}
+}
+
+type rawLink struct {
+	Type struct {
+		Inward  string `json:"inward"`
+		Outward string `json:"outward"`
+	} `json:"type"`
+	InwardIssue  *rawRef `json:"inwardIssue"`
+	OutwardIssue *rawRef `json:"outwardIssue"`
 }
 
 type rawComment struct {
@@ -281,6 +344,34 @@ func (r rawIssue) issue() Issue {
 		Created:        parseTime(r.Fields.Created),
 		Updated:        parseTime(r.Fields.Updated),
 		CommentTotal:   r.Fields.Comment.Total,
+		Components:     names(r.Fields.Components),
+		FixVersions:    names(r.Fields.FixVersions),
+		Versions:       names(r.Fields.Versions),
+		Due:            parseTime(r.Fields.DueDate),
+		Environment:    string(r.Fields.Environment),
+		Estimate:       r.Fields.TimeTracking.OriginalEstimate,
+		Remaining:      r.Fields.TimeTracking.RemainingEstimate,
+		Spent:          r.Fields.TimeTracking.TimeSpent,
+		EstimateSec:    r.Fields.TimeTracking.OriginalEstimateSeconds,
+		SpentSec:       r.Fields.TimeTracking.TimeSpentSeconds,
+	}
+	if r.Fields.Resolution != nil {
+		iss.Resolution = r.Fields.Resolution.Name
+	}
+	if r.Fields.Parent != nil && r.Fields.Parent.Key != "" {
+		p := r.Fields.Parent.ref()
+		iss.Parent = &p
+	}
+	for _, s := range r.Fields.Subtasks {
+		iss.Subtasks = append(iss.Subtasks, s.ref())
+	}
+	for _, l := range r.Fields.IssueLinks {
+		switch {
+		case l.OutwardIssue != nil:
+			iss.Links = append(iss.Links, IssueLink{Relation: l.Type.Outward, IssueRef: l.OutwardIssue.ref()})
+		case l.InwardIssue != nil:
+			iss.Links = append(iss.Links, IssueLink{Relation: l.Type.Inward, IssueRef: l.InwardIssue.ref()})
+		}
 	}
 	if r.Fields.Assignee != nil {
 		iss.Assignee = r.Fields.Assignee.login()
@@ -321,7 +412,15 @@ func parseIssue(body []byte) (Issue, error) {
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return Issue{}, fmt.Errorf("jira issue: %w", err)
 	}
-	return raw.issue(), nil
+	iss := raw.issue()
+	var custom struct {
+		Names  map[string]string          `json:"names"`
+		Fields map[string]json.RawMessage `json:"fields"`
+	}
+	if json.Unmarshal(body, &custom) == nil && len(custom.Names) > 0 {
+		iss.applyCustom(custom.Names, custom.Fields)
+	}
+	return iss, nil
 }
 
 func parsePage(body []byte) (Page, error) {
@@ -381,8 +480,9 @@ func parseProjects(body []byte) ([]Project, error) {
 	return out, nil
 }
 
-func parseBoards(body []byte) ([]Board, error) {
+func parseBoards(body []byte) ([]Board, bool, error) {
 	var raw struct {
+		IsLast bool `json:"isLast"`
 		Values []struct {
 			ID       int    `json:"id"`
 			Name     string `json:"name"`
@@ -393,13 +493,13 @@ func parseBoards(body []byte) ([]Board, error) {
 		} `json:"values"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	out := make([]Board, 0, len(raw.Values))
 	for _, b := range raw.Values {
 		out = append(out, Board{ID: b.ID, Name: b.Name, Type: b.Type, ProjectKey: b.Location.ProjectKey})
 	}
-	return out, nil
+	return out, raw.IsLast || len(out) == 0, nil
 }
 
 func parseSprints(body []byte) ([]Sprint, bool, error) {

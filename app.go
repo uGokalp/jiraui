@@ -17,11 +17,13 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"kite/internal/catalog"
 	"kite/internal/jira"
 	"kite/internal/local"
 	"kite/internal/shelf"
+	"kite/internal/wiki"
 )
 
 const (
@@ -48,8 +50,10 @@ type cachedSprint struct {
 }
 
 type cachedIssue struct {
-	iss   jira.Issue
-	paras []string
+	iss      jira.Issue
+	desc     string
+	env      string
+	comments []string
 }
 
 type cachedProjects struct {
@@ -132,6 +136,12 @@ type App struct {
 	sideW                       float32
 	sideHidden                  bool
 	focusContent                bool
+	updatesOn                   bool
+	hidden                      map[string]hiddenItems
+	hiddenRev                   uint64
+	sideQuery                   string
+	md                          *markdown.Options
+	updateVersion               string
 	slow                        bool
 
 	tabs   []*Tab
@@ -373,28 +383,18 @@ func (a *App) issueCached(key string, force bool) (cachedIssue, shelf.Entry) {
 	var ci cachedIssue
 	if len(e.Body) > 0 {
 		_ = json.Unmarshal(e.Body, &ci.iss)
-		ci.paras = splitParagraphs(ci.iss.Description)
+		ci.desc = wiki.ToMarkdown(ci.iss.Description)
+		ci.env = wiki.ToMarkdown(ci.iss.Environment)
+		ci.comments = make([]string, len(ci.iss.Comments))
+		for i, com := range ci.iss.Comments {
+			ci.comments[i] = wiki.ToMarkdown(com.Body)
+		}
 		if e.Rev > 0 {
 			a.decoded[cacheKey] = decodedEntry{rev: e.Rev, val: ci}
 		}
 		a.take(cacheKey, e, []jira.Issue{ci.iss})
 	}
 	return ci, e
-}
-
-func splitParagraphs(body string) []string {
-	if strings.TrimSpace(body) == "" {
-		return nil
-	}
-	raw := strings.Split(body, "\n")
-	out := make([]string, 0, len(raw))
-	for _, p := range raw {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func (a *App) projects(force bool) ([]jira.Project, shelf.Entry) {
@@ -829,6 +829,15 @@ type settings struct {
 	Tabs       []string `json:"tabs,omitempty"`
 	Active     int      `json:"active,omitempty"`
 	Recent     []string `json:"recent,omitempty"`
+
+	Hidden map[string]hiddenItems `json:"hidden,omitempty"`
+}
+
+// hiddenItems are what one site keeps out of the sidebar.
+type hiddenItems struct {
+	Projects []string `json:"projects,omitempty"`
+	Boards   []int    `json:"boards,omitempty"`
+	Filters  []string `json:"filters,omitempty"`
 }
 
 func (a *App) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }
@@ -857,6 +866,7 @@ func (a *App) load() {
 	}
 	a.sideHidden = s.SideHidden
 	a.recent = s.Recent
+	a.hidden = s.Hidden
 	a.secret = strings.TrimSpace(a.loadSecret())
 	applyAppearance(a.appearance)
 	if s.Sample || a.baseURL == "" {
@@ -892,6 +902,7 @@ func (a *App) marshalSettings() []byte {
 		BaseURL: a.baseURL, Auth: a.auth, User: a.user, CAFile: a.caFile,
 		Appearance: a.appearance, Lanes: a.lanes, Sidebar: a.sideW, SideHidden: a.sideHidden,
 		Sample: a.sample, Slow: a.slow, Active: a.active, Recent: a.recent,
+		Hidden: a.hidden,
 	}
 	s.Tabs = make([]string, len(a.tabs))
 	for i, t := range a.tabs {

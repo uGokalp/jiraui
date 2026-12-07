@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,6 +75,9 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 			if !a.sample && a.baseURL != "" {
 				ui.Text(c, "Connected to "+a.baseURL).FontSize(12).TextColor(k.textFaint)
 			}
+			ui.Box(c).Height(1).Background(k.line).Margin(12, 0)
+			a.sidebarChoices(c, k)
+			a.updatesSection(c, k)
 		})
 	})
 }
@@ -82,4 +87,129 @@ func (a *App) secretPlaceholder() string {
 		return "Saved. Type to replace it"
 	}
 	return ""
+}
+
+type sideChoice struct {
+	key, label, detail string
+	hidden             bool
+	set                func(hide bool)
+}
+
+// sidebarChoices lets the sidebar list only the projects, boards and
+// filters in use. Sprints load only for the boards that stay.
+func (a *App) sidebarChoices(c *ui.Context, k *colors) {
+	ui.Text(c, "Sidebar").FontSize(12).FontWeight(650).TextColor(k.textMuted)
+	ui.Text(c, "Choose what the sidebar lists. Active sprints come from the boards you keep, and only those boards are loaded.").FontSize(12).TextColor(k.textFaint)
+	ui.SearchField(c, &a.sideQuery).Placeholder("Find a project, board or filter")
+	h := a.hiddenNow()
+
+	cp, _ := a.projectsCached(false)
+	projects := make([]sideChoice, 0, len(cp.list))
+	for _, p := range cp.list {
+		key := p.Key
+		projects = append(projects, sideChoice{key: "p" + key, label: p.Name, detail: key, hidden: a.projectHidden(key), set: func(hide bool) {
+			h.Projects = toggled(h.Projects, key, hide)
+		}})
+	}
+	cb, _ := a.boardsCached(false)
+	boards := make([]sideChoice, 0, len(cb.list))
+	for _, b := range cb.list {
+		id := b.ID
+		boards = append(boards, sideChoice{key: "b" + strconv.Itoa(id), label: b.Name, detail: b.ProjectKey, hidden: a.boardHidden(id), set: func(hide bool) {
+			h.Boards = toggled(h.Boards, id, hide)
+		}})
+	}
+	cf, _ := a.filtersCached(false)
+	filters := make([]sideChoice, 0, len(cf.list))
+	for _, f := range cf.list {
+		id := f.ID
+		filters = append(filters, sideChoice{key: "f" + id, label: f.Name, hidden: a.filterHidden(id), set: func(hide bool) {
+			h.Filters = toggled(h.Filters, id, hide)
+		}})
+	}
+
+	changed := false
+	for _, g := range []struct {
+		title string
+		items []sideChoice
+	}{{"Projects", projects}, {"Boards", boards}, {"Filters", filters}} {
+		if a.choiceGroup(c, k, g.title, g.items) {
+			changed = true
+		}
+	}
+	if changed {
+		a.setHidden(h)
+	}
+}
+
+func (a *App) choiceGroup(c *ui.Context, k *colors, title string, items []sideChoice) bool {
+	if len(items) == 0 {
+		return false
+	}
+	q := stringsTrim(a.sideQuery)
+	shown, matches := 0, items[:0:0]
+	for _, it := range items {
+		if !it.hidden {
+			shown++
+		}
+		if q == "" || containsFold(it.label, q) || containsFold(it.detail, q) {
+			matches = append(matches, it)
+		}
+	}
+	changed := false
+	ui.Column(c.Key(title)).Gap(6).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(k.text)
+			ui.Text(c, fmt.Sprintf("%d of %d shown", shown, len(items))).FontSize(12).TextColor(k.textFaint).Grow(1)
+			if textButton(c, k, "Show all").Clicked() {
+				for _, it := range matches {
+					it.set(false)
+				}
+				changed = true
+			}
+			if textButton(c, k, "Hide all").Clicked() {
+				for _, it := range matches {
+					it.set(true)
+				}
+				changed = true
+			}
+		})
+		ui.Scroll(c).MaxHeight(220).Radius(8).Border(1, k.line).Children(func() {
+			ui.Column(c).Padding(6, 10).Gap(2).Children(func() {
+				if len(matches) == 0 {
+					ui.Text(c, "No matches").FontSize(12).TextColor(k.textFaint).Padding(4, 0)
+				}
+				for _, it := range matches {
+					on := !it.hidden
+					label := it.label
+					if it.detail != "" && it.detail != it.label {
+						label += "  ·  " + it.detail
+					}
+					if ui.Checkbox(c.Key(it.key), &on, label).Changed() {
+						it.set(!on)
+						changed = true
+					}
+				}
+			})
+		})
+	})
+	return changed
+}
+
+func (a *App) updatesSection(c *ui.Context, k *colors) {
+	if !a.updatesOn {
+		return
+	}
+	ui.Box(c).Height(1).Background(k.line).Margin(12, 0)
+	ui.Text(c, "Updates").FontSize(12).FontWeight(650).TextColor(k.textMuted)
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		label := "Kite " + mygo.App.Version()
+		if a.updateVersion != "" {
+			label += ". Version " + a.updateVersion + " is available."
+		}
+		ui.Text(c, label).FontSize(13).TextColor(k.text).Grow(1)
+		if ui.Button(c, "Check for Updates").Clicked() {
+			cmdUpdates.Run(a)
+		}
+	})
 }

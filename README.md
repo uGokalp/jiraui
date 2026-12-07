@@ -14,6 +14,8 @@ It is a [MyGo](https://mygo.egoist.dev) app: native UI drawn on the GPU, no web 
 - **Pages** of a filter, back and forward, prefetched so the next page is usually already here.
 - **An issue** opens from the row you already downloaded. Comments and the description are on the page; a refresh runs behind them.
 - **The sample site** is signed in as Mira Chen, so the app is usable before you have a token.
+- **Sidebar choices** in Settings keep the sidebar to the projects, boards and filters you use.
+- **Updates** come from the download button beside back and forward, or Kite → Check for Updates.
 
 Sprints come from the Jira Software agile API (`/rest/agile/1.0`). Everything else is REST API v2 (`/rest/api/2`), which is the Data Center API.
 

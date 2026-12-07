@@ -199,6 +199,10 @@ func typeIcon(kind string) *ui.SVG {
 		return icon("bug")
 	case "Story":
 		return icon("bookmark")
+	case "Epic":
+		return icon("zap")
+	case "Sub-task", "Subtask":
+		return icon("layers")
 	default:
 		return icon("check")
 	}

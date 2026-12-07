@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,8 +30,18 @@ func main() {
 			a.win.Focus()
 		}
 	})
+	mygo.Use(native.Plugin)
+	a.updatesOn = true
 	mygo.App.SetMenu(a.menu())
-	mygo.App.WhenReady(func() { a.open() })
+	mygo.App.WhenReady(func() {
+		updater.OnChange(func() {
+			a.updateVersion = updater.AvailableVersion()
+			if a.win != nil {
+				a.win.Invalidate()
+			}
+		})
+		a.open()
+	})
 	mygo.App.OnActivate(func(hasVisible bool) {
 		if !hasVisible && a.win == nil {
 			a.open()

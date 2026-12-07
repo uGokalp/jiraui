@@ -302,7 +302,31 @@ func (a *App) sideHeader(c *ui.Context, k *colors) {
 		ui.Row(c).Height(hist).AlignItems(ui.Center).Shrink(0).Gap(1).Children(func() {
 			a.history(c, k)
 		})
+		ui.Spacer(c)
+		a.updateButton(c, k)
 	})
+}
+
+// updateButton checks for a new version of Kite. Once a check has found
+// one, it turns the accent color with a dot, so the update is one click.
+func (a *App) updateButton(c *ui.Context, k *colors) {
+	if !a.updatesOn {
+		return
+	}
+	tip := "Check for Updates"
+	if a.updateVersion != "" {
+		tip = "Update to Kite " + a.updateVersion
+	}
+	b := iconButton(c, k, "download", tip, 28, 15).Tooltip(tip)
+	if a.updateVersion != "" {
+		b.Background(k.accent.Alpha(0.14))
+		b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + r.W - 9, Y: r.Y + 4, W: 6, H: 6}, k.accent, 3)
+		})
+	}
+	if b.Clicked() {
+		cmdUpdates.Run(a)
+	}
 }
 
 func textButton(c *ui.Context, k *colors, label string) ui.Element {

@@ -24,6 +24,48 @@ type Issue struct {
 	Updated        time.Time `json:"updated,omitempty"`
 	Comments       []Comment `json:"comments,omitempty"`
 	CommentTotal   int       `json:"commentTotal,omitempty"`
+
+	Resolution  string      `json:"resolution,omitempty"`
+	Components  []string    `json:"components,omitempty"`
+	FixVersions []string    `json:"fixVersions,omitempty"`
+	Versions    []string    `json:"versions,omitempty"`
+	Due         time.Time   `json:"due,omitempty"`
+	Environment string      `json:"environment,omitempty"`
+	Estimate    string      `json:"estimate,omitempty"`
+	Remaining   string      `json:"remaining,omitempty"`
+	Spent       string      `json:"spent,omitempty"`
+	EstimateSec int         `json:"estimateSec,omitempty"`
+	SpentSec    int         `json:"spentSec,omitempty"`
+	StoryPoints string      `json:"storyPoints,omitempty"`
+	EpicKey     string      `json:"epicKey,omitempty"`
+	EpicName    string      `json:"epicName,omitempty"`
+	Sprints     []string    `json:"sprints,omitempty"`
+	Parent      *IssueRef   `json:"parent,omitempty"`
+	Subtasks    []IssueRef  `json:"subtasks,omitempty"`
+	Links       []IssueLink `json:"links,omitempty"`
+	Extra       []Field     `json:"extra,omitempty"`
+}
+
+// IssueRef is another issue as this one mentions it.
+type IssueRef struct {
+	Key            string `json:"key"`
+	Summary        string `json:"summary,omitempty"`
+	Type           string `json:"type,omitempty"`
+	Status         string `json:"status,omitempty"`
+	StatusCategory string `json:"statusCategory,omitempty"`
+}
+
+// IssueLink is a link to another issue, with the wording from this side,
+// such as "blocks" or "is blocked by".
+type IssueLink struct {
+	Relation string `json:"relation"`
+	IssueRef
+}
+
+// Field is a custom field the site added, already turned into text.
+type Field struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // Comment is one comment on an issue.

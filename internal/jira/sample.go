@@ -149,11 +149,62 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 }
 
 func sampleIssue(key string) ([]byte, int, error) {
-	if s, ok := sampleSeedByKey(key); ok {
-		b, err := marshalIssue(s.Issue)
-		return b, http.StatusOK, err
+	s, ok := sampleSeedByKey(key)
+	if !ok {
+		return nil, http.StatusNotFound, nil
 	}
-	return nil, http.StatusNotFound, nil
+	b, err := marshalIssue(s.Issue)
+	if err != nil {
+		return nil, 0, err
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(b, &wire); err != nil {
+		return nil, 0, err
+	}
+	fields := wire["fields"].(map[string]any)
+	names := map[string]string{}
+	for id, name := range sampleCustomIDs {
+		names[id] = name
+	}
+	set := func(id string, v any) { fields[id] = v }
+	set("customfield_10019", "0|i000"+itoa(len(s.Key))+":")
+	if s.StoryPoints != "" {
+		n, _ := strconv.ParseFloat(s.StoryPoints, 64)
+		set("customfield_10002", n)
+	}
+	if s.EpicKey != "" {
+		set("customfield_10008", s.EpicKey)
+	}
+	if s.EpicName != "" {
+		set("customfield_10009", s.EpicName)
+	}
+	if s.Sprint > 0 {
+		if name := sampleSprintName(s.Sprint); name != "" {
+			set("customfield_10004", []string{"com.atlassian.greenhopper.service.sprint.Sprint@1f[id=" + itoa(s.Sprint) + ",rapidViewId=7,state=ACTIVE,name=" + name + ",startDate=2026-11-03T09:00:00.000Z]"})
+		}
+	}
+	for i, f := range s.Extra {
+		id := "customfield_" + itoa(12100+i)
+		names[id] = f.Name
+		set(id, map[string]string{"value": f.Value})
+	}
+	wire["names"] = names
+	out, err := json.Marshal(wire)
+	return out, http.StatusOK, err
+}
+
+func sampleSprintName(id int) string {
+	switch id {
+	case 41:
+		return "Platform 41"
+	case 42:
+		return "Platform 42"
+	case 11:
+		return "Billing October"
+	case 12:
+		return "Billing November"
+	}
+	return ""
 }
 
 func sampleSearch(q url.Values) ([]byte, int, error) {
@@ -260,6 +311,77 @@ type sampleFields struct {
 	Comment     sampleCommentList `json:"comment"`
 	Reporter    sampleUser        `json:"reporter"`
 	Assignee    *sampleUser       `json:"assignee,omitempty"`
+
+	Resolution   *sampleNamed  `json:"resolution"`
+	Components   []sampleNamed `json:"components,omitempty"`
+	FixVersions  []sampleNamed `json:"fixVersions,omitempty"`
+	DueDate      string        `json:"duedate,omitempty"`
+	TimeTracking *sampleTime   `json:"timetracking,omitempty"`
+	IssueLinks   []sampleLink  `json:"issuelinks,omitempty"`
+	Parent       *sampleRef    `json:"parent,omitempty"`
+}
+
+type sampleTime struct {
+	OriginalEstimate        string `json:"originalEstimate,omitempty"`
+	RemainingEstimate       string `json:"remainingEstimate,omitempty"`
+	TimeSpent               string `json:"timeSpent,omitempty"`
+	OriginalEstimateSeconds int    `json:"originalEstimateSeconds,omitempty"`
+	TimeSpentSeconds        int    `json:"timeSpentSeconds,omitempty"`
+}
+
+type sampleRefFields struct {
+	Summary   string       `json:"summary"`
+	Status    sampleStatus `json:"status"`
+	IssueType sampleNamed  `json:"issuetype"`
+}
+
+type sampleRef struct {
+	Key    string          `json:"key"`
+	Fields sampleRefFields `json:"fields"`
+}
+
+type sampleLinkType struct {
+	Inward  string `json:"inward"`
+	Outward string `json:"outward"`
+}
+
+type sampleLink struct {
+	Type         sampleLinkType `json:"type"`
+	InwardIssue  *sampleRef     `json:"inwardIssue,omitempty"`
+	OutwardIssue *sampleRef     `json:"outwardIssue,omitempty"`
+}
+
+var sampleLinkTypes = map[string]sampleLinkType{
+	"blocks":           {Inward: "is blocked by", Outward: "blocks"},
+	"is blocked by":    {Inward: "is blocked by", Outward: "blocks"},
+	"relates to":       {Inward: "relates to", Outward: "relates to"},
+	"is duplicated by": {Inward: "is duplicated by", Outward: "duplicates"},
+}
+
+var sampleCustomIDs = map[string]string{
+	"customfield_10002": "Story Points",
+	"customfield_10004": "Sprint",
+	"customfield_10008": "Epic Link",
+	"customfield_10009": "Epic Name",
+	"customfield_10019": "Rank",
+}
+
+func sampleRefOf(r IssueRef) *sampleRef {
+	if s, ok := sampleSeedByKey(r.Key); ok {
+		r = IssueRef{Key: s.Key, Summary: s.Summary, Type: s.Type, Status: s.Status, StatusCategory: s.StatusCategory}
+	}
+	return &sampleRef{Key: r.Key, Fields: sampleRefFields{
+		Summary: r.Summary, IssueType: sampleNamed{Name: r.Type},
+		Status: sampleStatus{Name: r.Status, StatusCategory: sampleStatusCat{Key: r.StatusCategory}},
+	}}
+}
+
+func sampleNames(list []string) []sampleNamed {
+	out := make([]sampleNamed, len(list))
+	for i, n := range list {
+		out[i] = sampleNamed{Name: n}
+	}
+	return out
 }
 
 type sampleIssueWire struct {
@@ -319,11 +441,43 @@ func marshalIssue(iss Issue) ([]byte, error) {
 		Updated:     formatTime(iss.Updated),
 		Comment:     sampleCommentList{Comments: comments, Total: iss.CommentTotal},
 		Reporter:    sampleUser{DisplayName: iss.Reporter, Name: "oblake"},
+		Components:  sampleNames(iss.Components),
+		FixVersions: sampleNames(iss.FixVersions),
+		DueDate:     dateOnly(iss.Due),
+	}
+	if iss.Resolution != "" {
+		f.Resolution = &sampleNamed{Name: iss.Resolution}
+	}
+	if iss.Estimate != "" || iss.Spent != "" {
+		f.TimeTracking = &sampleTime{
+			OriginalEstimate: iss.Estimate, RemainingEstimate: iss.Remaining, TimeSpent: iss.Spent,
+			OriginalEstimateSeconds: iss.EstimateSec, TimeSpentSeconds: iss.SpentSec,
+		}
+	}
+	if iss.Parent != nil {
+		f.Parent = sampleRefOf(*iss.Parent)
+	}
+	for _, l := range iss.Links {
+		lt := sampleLinkTypes[l.Relation]
+		link := sampleLink{Type: lt}
+		if l.Relation == lt.Outward {
+			link.OutwardIssue = sampleRefOf(l.IssueRef)
+		} else {
+			link.InwardIssue = sampleRefOf(l.IssueRef)
+		}
+		f.IssueLinks = append(f.IssueLinks, link)
 	}
 	if iss.Assignee != "" {
 		f.Assignee = &sampleUser{Name: iss.Assignee, DisplayName: iss.AssigneeName}
 	}
 	return json.Marshal(sampleIssueWire{ID: iss.ID, Key: iss.Key, Fields: f})
+}
+
+func dateOnly(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
 }
 
 func formatTime(t time.Time) string {
