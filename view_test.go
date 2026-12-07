@@ -106,7 +106,7 @@ func TestCommandPaletteFindsCachedIssue(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	show(t, tt, a)
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Type("invoice")
 	if !tt.HasText("PLAT-128") {
 		t.Fatalf("palette\n%s", strings.Join(tt.Texts(), "\n"))
@@ -132,6 +132,20 @@ func TestSprintBoardShowsColumns(t *testing.T) {
 	}
 }
 
+func TestManyTabsFit(t *testing.T) {
+	a := newTestApp(t)
+	for _, path := range []string{"/issue/PLAT-128", "/issue/BILL-20", "/issue/PLAT-136", "/issue/PLAT-151"} {
+		a.addTab(path)
+	}
+	tt := ui.NewTester(a.view, 1100, 280)
+	show(t, tt, a)
+	for _, title := range []string{"Your work", "PLAT-128", "BILL-20", "PLAT-136", "PLAT-151"} {
+		if !tt.HasText(title) {
+			t.Fatalf("tab %q missing\n%s", title, strings.Join(tt.Texts(), "\n"))
+		}
+	}
+}
+
 func TestScreenshots(t *testing.T) {
 	if os.Getenv("KITE_SHOT") == "" {
 		t.Skip()
@@ -153,7 +167,7 @@ func TestScreenshots(t *testing.T) {
 	show(t, tt, a)
 	tt.Advance(time.Second)
 	saveShot(t, tt, "/tmp/kite-issue.png")
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Advance(300 * time.Millisecond)
 	saveShot(t, tt, "/tmp/kite-palette.png")
 }
@@ -235,6 +249,142 @@ func TestSettingsKeepsADraft(t *testing.T) {
 		t.Fatalf("draft reset to %q %q", a.draftURL, a.draftSecret)
 	}
 }
+
+func TestChromeLinesUp(t *testing.T) {
+	a := newTestApp(t)
+	const winH = 800
+	tt := ui.NewTester(a.view, 1280, winH)
+	tt.SetDark(true)
+	tt.SetTitleBar(ui.TitleBar{Height: 46, Left: 78, Bottom: 30})
+	show(t, tt, a)
+
+	back, ok := tt.Find("Back")
+	if !ok {
+		t.Fatal("no back button")
+	}
+	if back.X < 78 {
+		t.Fatalf("back sits under the traffic lights: %+v", back)
+	}
+	if back.X+back.W > a.sideW+1 {
+		t.Fatalf("back is in the tab strip: %+v sidebar %v", back, a.sideW)
+	}
+	fwd, ok := tt.Find("Forward")
+	if !ok || fwd.X < back.X || fwd.X+fwd.W > a.sideW+1 {
+		t.Fatalf("forward %+v", fwd)
+	}
+
+	tab := buttonNamed(t, tt, "Your work", a.sideW)
+	if tab.H < tabH-1 {
+		t.Fatalf("tab bounds %+v", tab)
+	}
+	if tab.X < a.sideW+cardRadius-2 || tab.X > a.sideW+cardRadius+48 {
+		t.Fatalf("tab should start at the card corner, got %+v", tab)
+	}
+	// Title bar in this test: height 46, lights end at 30, so their center is 23.
+	if d := center(back) - 23; d < -2 || d > 2 {
+		t.Fatalf("back %+v is not centered on the traffic lights", back)
+	}
+	if d := center(fwd) - center(back); d < -1 || d > 1 {
+		t.Fatalf("forward %+v is not level with back %+v", fwd, back)
+	}
+	search, ok := tt.AccessByRole(ui.RoleSearch, "")
+	if !ok {
+		t.Fatal("no search field")
+	}
+	if d := center(search.Bounds) - center(back); d < -2 || d > 2 {
+		t.Fatalf("search %+v is not on the traffic-light line with back %+v", search.Bounds, back)
+	}
+	// The card starts 2px into the chrome. The toolbar has to clear that.
+	if bottom := search.Bounds.Y + search.Bounds.H; bottom > chromeH-2-8 {
+		t.Fatalf("toolbar sits on the card: search %+v", search.Bounds)
+	}
+
+	account, ok := tt.Access("Mira Chen")
+	if !ok {
+		t.Fatal("no account row")
+	}
+	// The row is the button. Its text is inside it and is also named
+	// Mira Chen, so take the taller box.
+	if account.Bounds.H < footerH-1 {
+		for _, info := range tt.AccessAll() {
+			if info.Name == "Mira Chen" && info.Bounds.H > account.Bounds.H {
+				account = info
+			}
+		}
+	}
+	bottom := float32(winH) - cardGap
+	if d := (account.Bounds.Y + account.Bounds.H) - bottom; d < -1 || d > 1 {
+		t.Fatalf("account bottom %v, card bottom %v", account.Bounds.Y+account.Bounds.H, bottom)
+	}
+	if d := (account.Bounds.X + account.Bounds.W) - a.sideW; d < -1 || d > 1 {
+		t.Fatalf("account right %v, sidebar %v", account.Bounds.X+account.Bounds.W, a.sideW)
+	}
+	pager, ok := tt.Find("1–8 of 8")
+	if !ok {
+		t.Fatalf("pager\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	if d := center(pager) - (account.Bounds.Y + account.Bounds.H/2); d < -6 || d > 6 {
+		t.Fatalf("pager %+v account %+v", pager, account.Bounds)
+	}
+
+	plat, ok := tt.Find("Pay invoice export stalls on large ledgers")
+	bill, ok2 := tt.Find("Tax lines double on credit notes")
+	if !ok || !ok2 || plat.X != bill.X {
+		t.Fatalf("summaries do not share a column: %+v %+v", plat, bill)
+	}
+
+	a.addTab("/issue/PLAT-128")
+	tt.Frame()
+	work := tabButton(t, tt, "Your work")
+	plat = tabButton(t, tt, "PLAT-128")
+	if d := center(work) - center(plat); d < -4 || d > 4 {
+		t.Fatalf("tab titles are not on one line: %+v %+v", work, plat)
+	}
+	if gap := plat.X - (work.X + work.W); gap < 0 || gap > 64 {
+		t.Fatalf("tabs left a hole: work %+v plat %+v gap %v", work, plat, gap)
+	}
+
+	a.sideHidden = true
+	tt.Frame()
+	back, ok = tt.Find("Back")
+	if !ok || back.X < 78-1 {
+		t.Fatalf("collapsed back %+v", back)
+	}
+	if back.X > 78+16 {
+		t.Fatalf("collapsed back is further right than the lights need: %+v", back)
+	}
+}
+
+func buttonNamed(t *testing.T, tt *ui.Tester, name string, side float32) ui.Rect {
+	t.Helper()
+	r := tabButton(t, tt, name)
+	if r.X < side {
+		t.Fatalf("%q tab is in the sidebar: %+v", name, r)
+	}
+	return r
+}
+
+func tabButton(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+	t.Helper()
+	var found ui.Rect
+	for _, info := range tt.AccessAll() {
+		if (info.Role != ui.RoleButton && info.Role != ui.RoleTab) || info.Name != name {
+			continue
+		}
+		if info.Bounds.H > 48 || info.Bounds.H < 20 || info.Bounds.Y > chromeH {
+			continue
+		}
+		if found.H == 0 || info.Bounds.X < found.X {
+			found = info.Bounds
+		}
+	}
+	if found.H == 0 {
+		t.Fatalf("no %q tab", name)
+	}
+	return found
+}
+
+func center(r ui.Rect) float32 { return r.Y + r.H/2 }
 
 func TestNewTab(t *testing.T) {
 	a := newTestApp(t)

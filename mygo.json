@@ -2,7 +2,7 @@
   "name": "Kite",
   "identifier": "dev.kite.jira",
   "version": "0.1.0",
-  "copyright": "A native Jira Data Center client",
+  "copyright": "Copyright © 2026 Umur Gokalp",
   "out": "build",
   "macos": { "minimumSystemVersion": "13.0" }
 }

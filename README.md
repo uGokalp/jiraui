@@ -82,3 +82,7 @@ The client (`internal/jira`) is the only package that knows URLs. The shelf (`in
 `GLOSSARY.md` is the shared language. `docs/adr/0001-shelf.md` is why the cache works this way.
 
 Icons are [Lucide](https://lucide.dev) (ISC).
+
+## License
+
+MIT. The icons are [Lucide](https://lucide.dev), under the ISC license in `assets/icons/LICENSE`.

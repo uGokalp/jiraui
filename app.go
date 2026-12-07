@@ -131,6 +131,7 @@ type App struct {
 	appearance                  string
 	sideW                       float32
 	sideHidden                  bool
+	focusContent                bool
 	slow                        bool
 
 	tabs   []*Tab
@@ -180,9 +181,11 @@ type App struct {
 }
 
 // Tab is one page stack, with its own back and forward history.
+// issue is the last issue this tab opened, so a list can keep that row selected.
 type Tab struct {
 	ID     string
 	Router *ui.Router
+	issue  string
 }
 
 func newApp(dir string) *App {
@@ -1110,17 +1113,21 @@ func (a *App) openIssue(key string, newTab bool) {
 	}
 	a.noteRecent(key)
 	t := a.tab()
+	if t != nil {
+		t.issue = key
+	}
 	if newTab {
 		from := "/work"
 		if t != nil {
 			from = t.Router.Location()
 		}
 		tab := a.addTab(from)
+		tab.issue = key
 		tab.Router.Push(issueURL(from, key))
 		return
 	}
 	if t == nil {
-		a.addTab("/issue/" + key)
+		a.addTab("/issue/" + key).issue = key
 		return
 	}
 	base := t.Router.Path()
@@ -1135,6 +1142,21 @@ func (a *App) openIssue(key string, newTab bool) {
 	}
 	t.Router.Push(base + "/" + key)
 	a.save()
+}
+
+func (a *App) currentIssueKey() string {
+	t := a.tab()
+	if t == nil {
+		return ""
+	}
+	return issueKeyOf(t.Router.Path())
+}
+
+func issueKeyOf(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 && looksLikeKey(path[i+1:]) {
+		return strings.ToUpper(path[i+1:])
+	}
+	return ""
 }
 
 func issueURL(from, key string) string {

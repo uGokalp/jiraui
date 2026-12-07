@@ -114,18 +114,17 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 	goal, state := info.goal, info.state
 	cs, e := a.loadSprintCached(id, 1, force)
 	a.freshBar(c, k, e)
-	ui.Column(c).Padding(14, 16, 8, 16).Gap(2).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, name).FontSize(20).FontWeight(680).TextColor(k.text)
+	if goal != "" || state != "" {
+		ui.Row(c).Padding(12, 16, 4, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			if state != "" {
 				fg, bg := statusColors(k, sprintCategory(state), state)
 				lozenge(c, sprintLabel(state), fg, bg)
 			}
+			if goal != "" {
+				ui.Text(c, goal).FontSize(13).TextColor(k.textMuted).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+			}
 		})
-		if goal != "" {
-			ui.Text(c, goal).FontSize(13).TextColor(k.textMuted)
-		}
-	})
+	}
 	if len(cs.page.Issues) == 0 && e.Refreshing {
 		skeletons(c, k, 4)
 		return
@@ -155,9 +154,17 @@ func (a *App) boardColumns(c *ui.Context, k *colors, cols []column) {
 	// Stretch the columns to the viewport. A horizontal scroll centers a
 	// child that is taller than it, which hid the column titles above the
 	// window and left the cards with nothing to scroll.
-	ui.ScrollHorizontal(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Padding(8, 12, 16, 12).Children(func() {
+	const padX, gapX = 12, 8
+	scroll := ui.ScrollHorizontal(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Padding(8, padX, 16, padX).Gap(gapX)
+	width := float32(boardColumnWidth)
+	if n := float32(len(cols)); n > 0 {
+		if avail := scroll.Bounds().W - 2*padX - gapX*(n-1); avail > 0 {
+			width = max(avail/n, boardColumnMin)
+		}
+	}
+	scroll.Children(func() {
 		for _, col := range cols {
-			a.column(c, k, col.name, col.category, col.issues)
+			a.column(c, k, col.name, col.category, col.issues, width)
 		}
 	})
 }
@@ -166,6 +173,11 @@ type column struct {
 	name, category string
 	issues         []jira.Issue
 }
+
+const (
+	boardColumnMin   = 220
+	boardColumnWidth = 272
+)
 
 var boardColumnOrder = [...]string{"To Do", "In Progress", "In Review", "Done"}
 
@@ -212,8 +224,8 @@ func groupIssues(issues []jira.Issue) []column {
 	return cols
 }
 
-func (a *App) column(c *ui.Context, k *colors, name, category string, issues []jira.Issue) {
-	col := ui.Column(c.Key(name)).Width(272).Grow(1).MinHeight(0).Radius(12).Background(k.well).Padding(8)
+func (a *App) column(c *ui.Context, k *colors, name, category string, issues []jira.Issue, width float32) {
+	col := ui.Column(c.Key(name)).Width(width).Shrink(0).MinHeight(0).Radius(12).Background(k.well).Padding(8)
 	fg, _ := statusColors(k, category, name)
 	col.Children(func() {
 		ui.Row(c).Padding(2, 6, 8, 6).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -235,9 +247,11 @@ func (a *App) column(c *ui.Context, k *colors, name, category string, issues []j
 }
 
 func (a *App) card(c *ui.Context, k *colors, iss jira.Issue) {
-	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(6).Radius(8).Background(k.card).Border(1, k.cardBorder).Cursor(ui.CursorPointer)
+	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(6).Radius(10).Background(k.card).Cursor(ui.CursorPointer)
 	if card.Hovered() {
-		card.Background(k.hover)
+		card.Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.18))
+	} else {
+		card.Shadow(0, 1, 2, 0, k.shadow)
 	}
 	if card.Clicked() {
 		a.openIssue(iss.Key, card.ClickModifiers()&(ui.Cmd|ui.Ctrl) != 0)

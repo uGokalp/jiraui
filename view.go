@@ -2,14 +2,19 @@ package main
 
 import (
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	titleH = 48
-	gap    = 10
+	chromeH    = 52
+	cardGap    = 8
+	cardRadius = 12
+	sideRail   = 52
+	footerH    = 48
+	gap        = 10
 )
 
 func (a *App) view(c *ui.Context) {
@@ -21,13 +26,20 @@ func (a *App) view(c *ui.Context) {
 	} else {
 		c.Root().Background(k.chrome)
 	}
-	ui.Column(c).Fill().Children(func() {
-		a.titleBar(c, k)
-		body := ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
-		body.Children(func() {
-			a.sidePane(c, k)
-			ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Background(k.canvas).Children(func() {
-				a.header(c, k)
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+		a.sidePane(c, k)
+		ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Padding(0, cardGap, cardGap, 0).Children(func() {
+			a.chromeBar(c, k)
+			card := ui.Column(c).Grow(1).MinHeight(0).Radius(cardRadius).Background(k.canvas).Clip().
+				Shadow(0, 1, 2, 0, k.shadow).Focusable().FocusRing(false)
+			if a.focusContent {
+				a.focusContent = false
+				card.Focus(ui.FocusOptions{PreventScroll: true})
+			}
+			card.Children(func() {
+				if a.dbNotice != "" {
+					ui.Text(c, a.dbNotice).FontSize(12).TextColor(k.warn).Padding(8, 16, 0, 16)
+				}
 				a.page(c, k)
 			})
 		})
@@ -45,31 +57,153 @@ func (a *App) view(c *ui.Context) {
 	}
 }
 
-func (a *App) titleBar(c *ui.Context, k *colors) {
-	bar := c.TitleBar()
-	left := bar.Left
-	if left == 0 {
-		left = 14
-	} else {
-		left += 12
+// chromeLeft is the inset that keeps the history buttons clear of the
+// traffic lights once the sidebar has collapsed to a rail. The lights are
+// measured from the window edge, and the rail already covers the first
+// sideRail of that.
+func (a *App) chromeLeft(c *ui.Context) float32 {
+	left := c.TitleBar().Left
+	if left <= sideRail {
+		return 8
 	}
-	ui.Row(c).Height(titleH).Padding(0, 12, 0, left).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
+	return left - sideRail + 8
+}
+
+// controlTop places a control of the given height on the traffic lights'
+// center, clear of the card below.
+func controlTop(c *ui.Context, size float32) float32 {
+	bar := c.TitleBar()
+	mid := float32(chromeH) / 2
+	if bar.Bottom > 0 {
+		above := bar.Height - bar.Bottom
+		if above < 0 {
+			above = 0
+		}
+		mid = above + (bar.Bottom-above)/2
+	}
+	top := mid - size/2
+	if top < 0 {
+		return 0
+	}
+	return top
+}
+
+func (a *App) chromeBar(c *ui.Context, k *colors) {
+	ui.Row(c).Height(chromeH).Padding(0, 4, 0, 0).AlignItems(ui.End).ZIndex(1).DragWindow().Children(func() {
+		if a.sideHidden {
+			ui.Row(c).Height(chromeH).Padding(controlTop(c, 28), 4, 0, a.chromeLeft(c)).AlignItems(ui.Start).Shrink(0).Gap(1).Children(func() {
+				a.history(c, k)
+			})
+		} else {
+			ui.Box(c).Width(cardRadius).Shrink(0)
+		}
 		a.tabStrip(c, k)
-		ui.Spacer(c).MinWidth(24)
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if iconButton(c, k, "command", "Command Palette", 30, 16).Tooltip("Command Palette  " + cmdPalette.Keys).Clicked() {
+		ui.Box(c).Width(8).Shrink(0)
+		ui.Row(c).Height(chromeH).Padding(controlTop(c, 28), 0, 0, 0).AlignItems(ui.Start).Shrink(0).Gap(2).Children(func() {
+			if iconButton(c, k, "command", "Command Palette", 28, 15).Tooltip("Command Palette  " + cmdPalette.Keys).Clicked() {
 				a.openPalette()
 			}
-			if iconButton(c, k, "plus", "New Tab", 30, 16).Tooltip("New Tab  " + cmdNewTab.Keys).Clicked() {
+			if iconButton(c, k, "plus", "New Tab", 28, 15).Tooltip("New Tab  " + cmdNewTab.Keys).Clicked() {
 				cur := "/work"
 				if t := a.tab(); t != nil {
 					cur = t.Router.Location()
 				}
 				a.addTab(cur)
 			}
+			if iconButton(c, k, "refresh-cw", "Refresh", 28, 15).Tooltip("Refresh").Clicked() {
+				a.refreshPage = true
+			}
+			if key := a.currentIssueKey(); key != "" {
+				if iconButton(c, k, "copy", "Copy key", 28, 14).Tooltip("Copy key").Clicked() {
+					a.services.WriteClipboard(key)
+					c.Toast("Copied " + key)
+				}
+				if !a.sample && a.baseURL != "" && iconButton(c, k, "external-link", "Open in browser", 28, 14).Tooltip("Open in browser").Clicked() {
+					a.services.OpenURL(strings.TrimRight(a.baseURL, "/") + "/browse/" + key)
+				}
+			}
+			a.searchCapsule(c, k)
+			a.windowControls(c, k)
 		})
-		a.windowControls(c, k)
 	})
+}
+
+var (
+	iconBack = mustSVG(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>`)
+	iconFwd  = mustSVG(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19 7-7-7-7"/><path d="M5 12h14"/></svg>`)
+)
+
+func mustSVG(s string) *ui.SVG {
+	svg, err := ui.ParseSVG([]byte(s))
+	if err != nil {
+		panic(err)
+	}
+	return svg
+}
+
+func (a *App) history(c *ui.Context, k *colors) {
+	t := a.tab()
+	if t == nil {
+		return
+	}
+	a.historyButton(c, k, t.Router, -1)
+	a.historyButton(c, k, t.Router, 1)
+}
+
+func (a *App) historyButton(c *ui.Context, k *colors, r *ui.Router, dir int) {
+	label, glyph, can := "Back", iconBack, r.CanGoBack()
+	if dir > 0 {
+		label, glyph, can = "Forward", iconFwd, r.CanGoForward()
+	}
+	b := ui.ButtonBase(c).Size(28, 28).Radius(6).Center().Label(label).Tooltip(label)
+	if !can {
+		b.Opacity(0.4)
+	} else if b.Pressed() {
+		b.Background(k.pressed)
+	} else if b.Hovered() {
+		b.Background(k.hover)
+	}
+	b.OnClick(func() {
+		if can {
+			r.Go(dir)
+		}
+	})
+	b.Children(func() {
+		ui.Icon(c, glyph).Size(16, 16).TextColor(k.textMuted)
+	})
+}
+
+func (a *App) searchCapsule(c *ui.Context, k *colors) {
+	var in ui.Element
+	field := ui.Row(c).Height(28).Width(200).Shrink(0).Gap(6).Padding(0, 8, 0, 10).Radius(14).
+		AlignItems(ui.Center).Background(k.track).Cursor(ui.CursorText).Role(ui.RoleSearch)
+	field.Children(func() {
+		ui.Icon(c, icon("search")).Size(13, 13).Shrink(0).TextColor(k.textMuted)
+		in = ui.TextInputBase(c, &a.searchText).Grow(1).MinWidth(0).FontSize(13).TextColor(k.text).
+			Placeholder("Search").FocusRing(false).Search()
+		if a.focusSearch {
+			in.Focus()
+			a.focusSearch = false
+		}
+		if in.Submitted() {
+			a.submitSearch()
+		}
+		if a.searchText == "" {
+			return
+		}
+		clear := ui.Box(c).Size(16, 16).Radius(8).Center().Background(k.textFaint).Role(ui.RoleButton).Label("Clear search")
+		clear.Children(func() { ui.Icon(c, icon("x")).Size(9, 9).TextColor(k.chrome) })
+		if clear.Clicked() || in.Shortcut(0, ui.KeyEscape) {
+			a.searchText = ""
+			in.Focus()
+		}
+	})
+	if in.Focused() {
+		field.Border(1, k.accent).Shadow(0, 0, 0, 2, k.accent.Alpha(0.3))
+	}
+	if field.Clicked() {
+		in.Focus()
+	}
 }
 
 func iconButton(c *ui.Context, k *colors, name, label string, size, glyph float32) ui.Element {
@@ -129,12 +263,12 @@ func (a *App) windowControls(c *ui.Context, k *colors) {
 func (a *App) sidePane(c *ui.Context, k *colors) {
 	w := a.sideW
 	if a.sideHidden {
-		w = 52
+		w = sideRail
 	}
 	pane := ui.Column(c).Width(w).MinHeight(0)
-	pane.BorderWidth(0, 1, 0, 0).BorderColor(k.line)
 	pane.Children(func() {
 		if a.sideHidden {
+			ui.Row(c).Height(chromeH).Shrink(0).DragWindow()
 			ui.Column(c).Padding(10, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 				if iconButton(c, k, "panel-left", "Show Sidebar", 32, 16).Clicked() {
 					a.sideHidden = false
@@ -143,46 +277,40 @@ func (a *App) sidePane(c *ui.Context, k *colors) {
 			})
 			return
 		}
-		a.sidebar(c, k)
+		a.sideHeader(c, k)
+		// The same inset the card keeps, so the account row ends on the
+		// card's bottom corner instead of running past the curve.
+		ui.Column(c).Grow(1).MinHeight(0).Padding(0, 0, cardGap, 0).Children(func() {
+			a.sidebar(c, k)
+		})
 	})
 }
 
-func (a *App) header(c *ui.Context, k *colors) {
-	t := a.tab()
-	ui.Column(c).BorderWidth(0, 0, 1, 0).BorderColor(k.line).Children(func() {
-		ui.Row(c).Height(44).Padding(0, 14, 0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-			if t != nil {
-				ui.BackButton(c, t.Router)
-				ui.ForwardButton(c, t.Router)
-			}
-			title := "Kite"
-			if t != nil {
-				title = a.titleFor(t.Router.Location())
-			}
-			ui.Text(c, title).FontSize(15).FontWeight(650).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(40)
-			ui.Spacer(c)
-			if a.sample {
-				ui.Text(c, "Sample").FontSize(12).TextColor(k.textFaint)
-				if ui.Button(c, "Connect").Clicked() {
-					a.openSettings()
-				}
-			}
-			if iconButton(c, k, "refresh-cw", "Refresh", 28, 15).Tooltip("Refresh").Clicked() {
-				a.refreshPage = true
-			}
-			field := ui.SearchField(c, &a.searchText).Width(220).Placeholder("Search")
-			if a.focusSearch {
-				field.Focus()
-				a.focusSearch = false
-			}
-			if field.Submitted() {
-				a.submitSearch()
-			}
+// sideHeader holds back and forward beside the traffic lights. They share
+// the lights' center, not the tab's: the tab sits on the card, lower than
+// the lights.
+func (a *App) sideHeader(c *ui.Context, k *colors) {
+	bar := c.TitleBar()
+	left := bar.Left
+	if left == 0 {
+		left = 8
+	} else {
+		left += 8
+	}
+	const hist float32 = 28
+	ui.Row(c).Height(chromeH).Shrink(0).Padding(controlTop(c, hist), 8, 0, left).AlignItems(ui.Start).Clip().DragWindow().Children(func() {
+		ui.Row(c).Height(hist).AlignItems(ui.Center).Shrink(0).Gap(1).Children(func() {
+			a.history(c, k)
 		})
-		if a.dbNotice != "" {
-			ui.Text(c, a.dbNotice).FontSize(12).TextColor(k.warn).Padding(0, 16, 8, 16)
-		}
 	})
+}
+
+func textButton(c *ui.Context, k *colors, label string) ui.Element {
+	b := ui.Box(c).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(k.accent)
+	})
+	return b
 }
 
 func (a *App) submitSearch() {

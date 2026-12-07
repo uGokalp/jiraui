@@ -33,9 +33,10 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 					}
 				})
 			}
-		}).Grow(1)
+		}).Grow(1).MinHeight(0).Background(ui.Transparent)
 		if side.Changed() && t != nil && sel != "" && sel != t.Router.Location() && sel != "/no-sprint" {
 			t.Router.Push(sel)
+			a.focusContent = true
 			a.save()
 		}
 		a.sideFooter(c, k)
@@ -80,29 +81,36 @@ func (a *App) sprintSection(c *ui.Context) {
 }
 
 func (a *App) sideFooter(c *ui.Context, k *colors) {
-	ui.Column(c).Padding(8, 12, 12, 12).Gap(2).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-		who := "Not signed in"
-		if a.me.Display != "" {
-			who = a.me.Display
-		} else if a.sample {
-			who = "Mira Chen"
-		}
-		site := "Sample"
-		if !a.sample && a.srv.Title != "" {
-			site = a.srv.Title
-		} else if !a.sample && a.baseURL != "" {
-			site = a.baseURL
-		}
-		ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
-		ui.Text(c, site).FontSize(11).TextColor(k.textFaint).SingleLine().Ellipsis("…")
-		ui.Row(c).Gap(4).Padding(4, 0, 0, 0).Children(func() {
-			if iconButton(c, k, "panel-left", "Hide Sidebar", 26, 14).Clicked() {
-				a.sideHidden = true
-				a.save()
-			}
-			if iconButton(c, k, "settings", "Settings", 26, 14).Clicked() {
-				a.openSettings()
-			}
+	who := "Not signed in"
+	if a.me.Display != "" {
+		who = a.me.Display
+	} else if a.sample {
+		who = "Mira Chen"
+	}
+	site := "Sample"
+	if !a.sample && a.srv.Title != "" {
+		site = a.srv.Title
+	} else if !a.sample && a.baseURL != "" {
+		site = a.baseURL
+	}
+	// Space(2.5) is the sidebar's own padding and Space(2) the item's, so
+	// the avatar lines up with the icons above it. The row is the pager's
+	// height, and the pane below it is inset by the card's gap.
+	inset := c.Theme().Space(2.5) + c.Theme().Space(2)
+	row := ui.Row(c).Height(footerH).Padding(0, 12, 0, inset).Gap(8).AlignItems(ui.Center).
+		BorderWidth(1, 0, 0, 0).BorderColor(k.line).
+		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(who)
+	if row.Hovered() {
+		row.Background(k.hover)
+	}
+	if row.Clicked() {
+		a.openSettings()
+	}
+	row.Children(func() {
+		ui.Avatar(c, who, nil)
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
+			ui.Text(c, site).FontSize(11).TextColor(k.textFaint).SingleLine().Ellipsis("…")
 		})
 	})
 }

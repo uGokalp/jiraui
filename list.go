@@ -12,6 +12,7 @@ import (
 )
 
 func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path string) {
+	mine := path == "/work"
 	page := pageNum(r.Query("page"))
 	force := a.refreshPage
 	a.refreshPage = false
@@ -25,7 +26,7 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 		local = len(issues) > 0
 	}
 	if blurb != "" && len(issues) > 0 {
-		ui.Text(c, blurb).FontSize(12).TextColor(k.textMuted).Padding(10, 16, 2, 16)
+		ui.Text(c, blurb).FontSize(11).FontWeight(600).TextColor(k.textFaint).Padding(12, 16, 4, 16)
 	}
 	if len(issues) == 0 && e.Refreshing {
 		skeletons(c, k, 7)
@@ -38,7 +39,7 @@ func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path s
 	if local && e.Err != nil && !e.Refreshing {
 		ui.Text(c, "Showing saved issues. "+explain(e.Err)).FontSize(12).TextColor(k.warn).Padding(4, 16, 0, 16)
 	}
-	a.groupedListGroups(c, k, groups)
+	a.groupedListGroups(c, k, groups, !mine)
 	if len(e.Body) > 0 {
 		a.pager(c, k, path, page, cp.page.Total, len(cp.page.Issues))
 	}
@@ -53,7 +54,7 @@ func (a *App) searchPage(c *ui.Context, k *colors, r *ui.Route) {
 		if q == "" {
 			r.Title("Search")
 			ui.Column(c).Padding(28, 24).Gap(8).Children(func() {
-				ui.Text(c, "Search Jira").FontSize(20).FontWeight(680).TextColor(k.text)
+				ui.Text(c, "Search Jira").FontSize(22).FontWeight(600).TextColor(k.text)
 				ui.Text(c, "Type in the field above, or press "+cmdPalette.Keys+" to jump to an issue you have already opened.").FontSize(13).TextColor(k.textMuted).MaxWidth(460)
 			})
 			return
@@ -87,10 +88,7 @@ func (a *App) recentPage(c *ui.Context, k *colors) {
 		issues = append(issues, iss)
 	}
 	a.freshBar(c, k, entry)
-	ui.Column(c).Padding(14, 18, 0, 18).Gap(2).Children(func() {
-		ui.Text(c, "Recent").FontSize(20).FontWeight(680).TextColor(k.text)
-		ui.Text(c, "Issues you opened on this computer, newest first.").FontSize(13).TextColor(k.textMuted)
-	})
+	ui.Text(c, "Issues you opened on this computer, newest first.").FontSize(11).FontWeight(600).TextColor(k.textFaint).Padding(12, 16, 4, 16)
 	if len(issues) == 0 {
 		ui.Text(c, "Nothing recent yet. Open an issue and it stays here.").FontSize(13).TextColor(k.textMuted).Padding(18, 20)
 		return
@@ -99,10 +97,10 @@ func (a *App) recentPage(c *ui.Context, k *colors) {
 }
 
 func (a *App) groupedList(c *ui.Context, k *colors, issues []jira.Issue) {
-	a.groupedListGroups(c, k, statusGroups(issues))
+	a.groupedListGroups(c, k, statusGroups(issues), true)
 }
 
-func (a *App) groupedListGroups(c *ui.Context, k *colors, groups []issueGroup) {
+func (a *App) groupedListGroups(c *ui.Context, k *colors, groups []issueGroup, assignee bool) {
 	if len(groups) == 0 {
 		ui.Text(c, "No issues.").FontSize(13).TextColor(k.textMuted).Padding(18, 16)
 		return
@@ -111,21 +109,32 @@ func (a *App) groupedListGroups(c *ui.Context, k *colors, groups []issueGroup) {
 		for _, g := range groups {
 			if len(groups) > 1 {
 				ui.Row(c.Key(g.headerKey)).Height(32).Padding(8, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-					statusMark(c, k, g.category)
+					statusMark(c, k, g.category, ui.Color{})
 					ui.Text(c, g.name).FontSize(12).FontWeight(600).TextColor(k.textMuted)
 					ui.Text(c, strconv.Itoa(len(g.issues))).FontSize(12).TextColor(k.textFaint)
 				})
 			}
 			for i := range g.issues {
-				a.issueRow(c, k, g.issues[i])
+				a.issueRow(c, k, g.issues[i], assignee)
 			}
 		}
 	})
 }
 
-func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue) {
-	row := ui.Row(c.Key(iss.Key)).Height(36).Padding(0, 16, 0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	if row.Hovered() {
+func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue, assignee bool) {
+	on := false
+	if t := a.tab(); t != nil && t.issue == iss.Key {
+		on = true
+	}
+	row := ui.Row(c.Key(iss.Key)).Height(36).Margin(1, 8).Padding(0, 8).Gap(8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	ink, faint := k.text, k.textFaint
+	markInk := ui.Color{}
+	if on {
+		row.Background(k.accent)
+		ink = c.Theme().AccentText
+		faint = ink.Alpha(0.82)
+		markInk = ink
+	} else if row.Hovered() {
 		row.Background(k.hover)
 	}
 	row.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
@@ -146,21 +155,26 @@ func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue) {
 		a.openIssue(iss.Key, newTab)
 	}
 	row.Children(func() {
-		statusMark(c, k, iss.StatusCategory)
-		ui.Text(c, iss.Key).FontSize(12).FontWeight(500).TextColor(k.textFaint).Shrink(0)
-		ui.Text(c, iss.Summary).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		statusMark(c, k, iss.StatusCategory, markInk)
+		ui.Text(c, iss.Key).FontSize(12).FontWeight(500).TextColor(faint).Shrink(0).MinWidth(72).FontFeatures("tnum")
+		ui.Text(c, iss.Summary).FontSize(13).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if iss.Priority != "" {
 			ui.Icon(c, priorityIcon(iss.Priority)).Size(13, 13).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
 		}
-		ui.Avatar(c, assigneeLabel(iss), nil).Shrink(0)
+		if assignee {
+			ui.Avatar(c, assigneeLabel(iss), nil).Shrink(0)
+		}
 	})
 }
 
 // statusMark is the small circle a list uses for a status: an outline
 // while it is waiting, a ring with a core while it is underway, filled
 // when it is done.
-func statusMark(c *ui.Context, k *colors, category string) {
+func statusMark(c *ui.Context, k *colors, category string, ink ui.Color) {
 	fg, _ := statusColors(k, category, "")
+	if ink.A != 0 {
+		fg = ink
+	}
 	mark := ui.Box(c).Size(14, 14).Shrink(0)
 	mark.Draw(func(p *ui.Painter, r ui.Rect) {
 		inset := float32(1.25)
@@ -266,8 +280,11 @@ func (a *App) pager(c *ui.Context, k *colors, path string, page, total, issueCou
 	if total == 0 {
 		from, to = 0, 0
 	}
-	ui.Row(c).Height(48).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
+	ui.Row(c).Height(footerH).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
 		ui.Text(c, fmt.Sprintf("%d–%d of %d", from, to, total)).FontSize(12).TextColor(k.textMuted).Grow(1)
+		if pages <= 1 {
+			return
+		}
 		if ui.Button(c, "Previous page").Disabled(page <= 1).Clicked() {
 			a.pushPage(path, page-1)
 		}

@@ -31,9 +31,9 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Scroll(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(28, 36, 48, 36).Gap(18).MaxWidth(760).Children(func() {
-				ui.Text(c, iss.Key).FontSize(13).FontWeight(500).TextColor(k.textFaint)
-				ui.Text(c, iss.Summary).FontSize(26).FontWeight(640).TextColor(k.text)
+			ui.Column(c).Padding(26, 40, 56, 40).Gap(14).MaxWidth(760).Children(func() {
+				ui.Text(c, iss.Key).FontSize(11).FontWeight(600).TextColor(k.textFaint)
+				ui.Text(c, iss.Summary).FontSize(22).FontWeight(600).TextColor(k.text)
 				a.proseLines(c, k, ci.paras)
 				a.comments(c, k, iss)
 			})
@@ -43,64 +43,67 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 }
 
 func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
-	ui.Column(c).Width(248).Padding(20, 16).Gap(14).BorderWidth(0, 0, 0, 1).BorderColor(k.line).Children(func() {
-		property(c, k, "Status", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				statusMark(c, k, iss.StatusCategory)
-				ui.Text(c, iss.Status).FontSize(13).TextColor(k.text)
-			})
-		})
-		if iss.Priority != "" {
-			property(c, k, "Priority", func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, priorityIcon(iss.Priority)).Size(14, 14).TextColor(priorityColor(k, iss.Priority))
-					ui.Text(c, iss.Priority).FontSize(13).TextColor(k.text)
-				})
-			})
-		}
-		property(c, k, "Assignee", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Avatar(c, assigneeLabel(iss), nil)
-				ui.Text(c, assigneeLabel(iss)).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…")
-			})
-		})
-		if iss.ProjectName != "" || iss.ProjectKey != "" {
-			name := iss.ProjectName
-			if name == "" {
-				name = iss.ProjectKey
+	ui.Column(c).Width(280).Padding(16).Gap(14).Background(k.well).Children(func() {
+		ui.Column(c).Radius(10).Background(k.card).Clip().Children(func() {
+			first := true
+			prop := func(label string, build func()) {
+				property(c, k, label, first, build)
+				first = false
 			}
-			property(c, k, "Project", func() {
-				ui.Text(c, name).FontSize(13).TextColor(k.text)
-			})
-		}
-		if !iss.Updated.IsZero() {
-			property(c, k, "Updated", func() {
-				ui.Text(c, relTime(iss.Updated, time.Now())).FontSize(13).TextColor(k.text)
-			})
-		}
-		if len(iss.Labels) > 0 {
-			property(c, k, "Labels", func() {
-				ui.Row(c).Gap(4).Children(func() {
-					for _, label := range iss.Labels {
-						ui.Text(c.Key(label), label).FontSize(11).TextColor(k.textMuted).Padding(2, 6).Radius(4).Background(k.well)
-					}
+			prop("Status", func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					statusMark(c, k, iss.StatusCategory, ui.Color{})
+					ui.Text(c, iss.Status).FontSize(13).TextColor(k.text)
 				})
 			})
-		}
-		ui.Spacer(c).MinHeight(8)
-		if ui.Button(c, "Copy key").Clicked() {
-			a.services.WriteClipboard(iss.Key)
-			c.Toast("Copied " + iss.Key)
-		}
-		if !a.sample && a.baseURL != "" && ui.Button(c, "Open in browser").Clicked() {
-			a.services.OpenURL(strings.TrimRight(a.baseURL, "/") + "/browse/" + iss.Key)
-		}
+			if iss.Priority != "" {
+				prop("Priority", func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, priorityIcon(iss.Priority)).Size(14, 14).TextColor(priorityColor(k, iss.Priority))
+						ui.Text(c, iss.Priority).FontSize(13).TextColor(k.text)
+					})
+				})
+			}
+			prop("Assignee", func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Avatar(c, assigneeLabel(iss), nil).Size(22, 22).Radius(11)
+					ui.Text(c, assigneeLabel(iss)).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…")
+				})
+			})
+			if iss.ProjectName != "" || iss.ProjectKey != "" {
+				name := iss.ProjectName
+				if name == "" {
+					name = iss.ProjectKey
+				}
+				prop("Project", func() {
+					ui.Text(c, name).FontSize(13).TextColor(k.text)
+				})
+			}
+			if !iss.Updated.IsZero() {
+				prop("Updated", func() {
+					ui.Text(c, relTime(iss.Updated, time.Now())).FontSize(13).TextColor(k.text)
+				})
+			}
+			if len(iss.Labels) > 0 {
+				prop("Labels", func() {
+					ui.Row(c).Gap(4).Children(func() {
+						for _, label := range iss.Labels {
+							ui.Text(c.Key(label), label).FontSize(11).TextColor(k.textMuted).Padding(2, 6).Radius(4).Background(k.well)
+						}
+					})
+				})
+			}
+		})
 	})
 }
 
-func property(c *ui.Context, k *colors, label string, build func()) {
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(k.textFaint)
+func property(c *ui.Context, k *colors, label string, first bool, build func()) {
+	col := ui.Column(c).Gap(6).Padding(12, 16)
+	if !first {
+		col.BorderWidth(1, 0, 0, 0).BorderColor(k.line)
+	}
+	col.Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(k.textFaint)
 		build()
 	})
 }
@@ -112,7 +115,7 @@ func (a *App) proseLines(c *ui.Context, k *colors, paras []string) {
 			return
 		}
 		for _, para := range paras {
-			ui.Text(c, para).FontSize(14).TextColor(k.text)
+			ui.Text(c, para).FontSize(13).TextColor(k.text)
 		}
 	})
 }
@@ -124,20 +127,20 @@ func (a *App) comments(c *ui.Context, k *colors, iss jira.Issue) {
 		if iss.CommentTotal > 0 {
 			label = fmtCount(iss.CommentTotal)
 		}
-		ui.Text(c, label).FontSize(13).FontWeight(650).TextColor(k.text)
+		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(k.text)
 	})
 	if len(iss.Comments) == 0 {
 		ui.Text(c, "No comments yet.").FontSize(13).TextColor(k.textFaint)
 		return
 	}
 	for _, com := range iss.Comments {
-		ui.Column(c.Key(com.ID)).Gap(6).Padding(12, 14).Radius(10).Background(k.well).Children(func() {
+		ui.Column(c.Key(com.ID)).Gap(4).Padding(8, 0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Avatar(c, com.Author, nil)
 				ui.Text(c, com.Author).FontSize(13).FontWeight(600).TextColor(k.text)
-				ui.Text(c, relTime(com.Created, time.Now())).FontSize(12).TextColor(k.textFaint)
+				ui.Text(c, relTime(com.Created, time.Now())).FontSize(11).TextColor(k.textFaint)
 			})
-			ui.Text(c, com.Body).FontSize(13.5).TextColor(k.text)
+			ui.Text(c, com.Body).FontSize(13).TextColor(k.text).Padding(0, 0, 0, 30)
 		})
 	}
 }

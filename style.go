@@ -58,11 +58,21 @@ var darkColors = colors{
 	good:        ui.Hex("#30d158"), warn: ui.Hex("#ff9f0a"), bad: ui.Hex("#ff453a"), neutral: ui.Hex("#8e8e93"),
 }
 
+// frameColors is the palette for the frame being built. The accent follows
+// the theme, so a selected row, a sidebar item and an in-progress mark
+// are the same blue.
+var frameColors colors
+
 func colorsOf(c *ui.Context) *colors {
 	if c.Theme().Dark {
-		return &darkColors
+		frameColors = darkColors
+	} else {
+		frameColors = lightColors
 	}
-	return &lightColors
+	if accent := c.Theme().Accent; accent.A != 0 {
+		frameColors.accent = accent
+	}
+	return &frameColors
 }
 
 func statusColors(k *colors, category, name string) (fg, bg ui.Color) {

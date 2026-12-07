@@ -2,3 +2,5 @@
 /.mygo/
 /agent-tools/
 *.db
+/.agents/
+/prototype/
