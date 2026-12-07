@@ -445,3 +445,75 @@ func (c *Client) Components(ctx context.Context, project, etag string) ([]string
 	}
 	return names(raw), res.etag, false, nil
 }
+
+// CustomAvatar reports whether a picture is one the user chose: uploaded
+// to Jira (ownerId) or from a service such as Gravatar. Jira's stock
+// pictures read worse than initials, so those are left out.
+func (c *Client) CustomAvatar(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if base, err := url.Parse(c.Base); err == nil && strings.EqualFold(u.Host, base.Host) {
+		return u.Query().Get("ownerId") != ""
+	}
+	return u.Scheme == "https"
+}
+
+// Avatar downloads a user's picture. The site's own pictures need the
+// sign-in; others are fetched without it.
+func (c *Client) Avatar(ctx context.Context, raw, etag string) ([]byte, string, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, "", false, err
+	}
+	req.Header.Set("Accept", "image/png,image/jpeg,image/webp,image/gif")
+	req.Header.Set("User-Agent", "Kite/0.1")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if base, err := url.Parse(c.Base); err == nil && strings.EqualFold(req.URL.Host, base.Host) {
+		switch {
+		case strings.EqualFold(c.Auth, "basic"):
+			req.SetBasicAuth(c.User, c.Secret)
+		case c.Secret != "":
+			req.Header.Set("Authorization", "Bearer "+c.Secret)
+		}
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, resp.Header.Get("ETag"), true, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", false, fmt.Errorf("avatar: %s", resp.Status)
+	}
+	body, err := readLimited(resp.Body, resp.ContentLength, 2<<20)
+	return body, resp.Header.Get("ETag"), false, err
+}
+
+// Sprint returns one sprint, with its goal.
+func (c *Client) Sprint(ctx context.Context, id int, etag string) (Sprint, string, bool, error) {
+	res, err := c.get(ctx, fmt.Sprintf("%s/sprint/%d", agileRoot, id), nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return Sprint{}, res.etag, res.code == http.StatusNotModified, err
+	}
+	var raw struct {
+		ID     int    `json:"id"`
+		Name   string `json:"name"`
+		State  string `json:"state"`
+		Goal   string `json:"goal"`
+		Origin int    `json:"originBoardId"`
+	}
+	if err := json.Unmarshal(res.body, &raw); err != nil {
+		return Sprint{}, "", false, err
+	}
+	return Sprint{ID: raw.ID, Name: raw.Name, State: raw.State, Goal: raw.Goal, BoardID: raw.Origin}, res.etag, false, nil
+}

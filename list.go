@@ -163,7 +163,7 @@ func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue, assignee bool) 
 			ui.Icon(c, priorityIcon(iss.Priority)).Size(13, 13).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
 		}
 		if assignee {
-			ui.Avatar(c, assigneeLabel(iss), nil).Shrink(0)
+			ui.Avatar(c, assigneeLabel(iss), a.avatar(iss.AssigneeAvatar)).Shrink(0)
 		}
 	})
 }

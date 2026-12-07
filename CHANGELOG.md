@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- People show their Jira profile pictures: in lists, on board cards, on the issue page, in comments and on your account row. Each picture downloads once and is kept on this machine for a week. Jira's stock pictures still show initials.
+- A sprint's goal shows above its board again, without following the board.
+
 ## 0.3.0
 
 - Issue keys in descriptions and comments are links that open in Kite, as are links to this site's issues. Web links, such as Confluence pages, show under the linked issues.

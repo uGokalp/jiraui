@@ -142,6 +142,7 @@ type App struct {
 	sideQuery                   string
 	md                          *markdown.Options
 	folded                      []string
+	avatars                     map[string]avatarBitmap
 	projectFilters              map[string]projectFilter
 	hiddenFields                []string
 	updateVersion               string

@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -103,9 +107,15 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 	}
 	switch {
 	case path == "/rest/api/2/myself":
-		return ok(map[string]string{
+		return ok(map[string]any{
 			"name": "mchen", "displayName": "Mira Chen", "emailAddress": "mira@kite.test", "key": "mchen",
+			"avatarUrls": newSampleUser("mchen", "Mira Chen").AvatarURLs,
 		})
+	case path == "/secure/useravatar":
+		if b, found := sampleAvatarPNG(q.Get("ownerId")); found {
+			return b, http.StatusOK, nil
+		}
+		return nil, http.StatusNotFound, nil
 	case path == "/rest/api/2/serverInfo":
 		return ok(map[string]string{
 			"serverTitle": "Kite Sample", "version": "9.12.15",
@@ -166,6 +176,21 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 	case strings.HasPrefix(path, "/rest/agile/1.0/board/") && strings.HasSuffix(path, "/sprint"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/agile/1.0/board/"), "/sprint")
 		return sampleSprints(id)
+	case strings.HasPrefix(path, "/rest/agile/1.0/sprint/") && !strings.HasSuffix(path, "/issue"):
+		id := strings.TrimPrefix(path, "/rest/agile/1.0/sprint/")
+		for _, board := range []string{"7", "8"} {
+			b, _, _ := sampleSprints(board)
+			var list struct {
+				Values []map[string]any `json:"values"`
+			}
+			_ = json.Unmarshal(b, &list)
+			for _, s := range list.Values {
+				if strconv.Itoa(int(s["id"].(float64))) == id {
+					return ok(s)
+				}
+			}
+		}
+		return nil, http.StatusNotFound, nil
 	case strings.HasPrefix(path, "/rest/agile/1.0/sprint/") && strings.HasSuffix(path, "/issue"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/agile/1.0/sprint/"), "/issue")
 		n, _ := strconv.Atoi(id)
@@ -311,8 +336,72 @@ type sampleProject struct {
 }
 
 type sampleUser struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"displayName"`
+	Name        string            `json:"name"`
+	DisplayName string            `json:"displayName"`
+	AvatarURLs  map[string]string `json:"avatarUrls,omitempty"`
+}
+
+var sampleLogins = map[string]string{
+	"Mira Chen": "mchen", "Owen Blake": "oblake", "Priya Shah": "pshah",
+	"Sam Okonkwo": "soko", "Jonah Adeyemi": "jade",
+}
+
+// sampleAvatarHues are the users of the sample site who uploaded a
+// picture. The rest keep Jira's stock one.
+var sampleAvatarHues = map[string]float64{"oblake": 0.58, "pshah": 0.92, "soko": 0.08}
+
+func newSampleUser(login, display string) sampleUser {
+	if login == "" {
+		login = sampleLogins[display]
+	}
+	u := sampleUser{Name: login, DisplayName: display}
+	if _, ok := sampleAvatarHues[login]; ok {
+		u.AvatarURLs = map[string]string{"48x48": "https://jira.kite.test/secure/useravatar?ownerId=" + login}
+	} else {
+		u.AvatarURLs = map[string]string{"48x48": "https://jira.kite.test/secure/useravatar?avatarId=10122"}
+	}
+	return u
+}
+
+// sampleAvatarPNG draws a picture for a sample user: a soft gradient
+// with a head and shoulders, in the user's hue.
+func sampleAvatarPNG(login string) ([]byte, bool) {
+	hue, ok := sampleAvatarHues[login]
+	if !ok {
+		return nil, false
+	}
+	const n = 96
+	img := image.NewRGBA(image.Rect(0, 0, n, n))
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			t := float64(y) / n
+			c := hsl(hue, 0.55, 0.62-0.18*t)
+			dx, dy := float64(x)-n/2, float64(y)-n*0.4
+			if dx*dx+dy*dy < 17*17 {
+				c = hsl(hue, 0.25, 0.92)
+			}
+			bx, by := float64(x)-n/2, float64(y)-n*1.02
+			if bx*bx/(34*34)+by*by/(30*30) < 1 {
+				c = hsl(hue, 0.25, 0.92)
+			}
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+func hsl(h, s, l float64) color.RGBA {
+	f := func(n float64) uint8 {
+		k := math.Mod(n+h*12, 12)
+		a := s * math.Min(l, 1-l)
+		v := l - a*math.Max(-1, math.Min(math.Min(k-3, 9-k), 1))
+		return uint8(math.Round(v * 255))
+	}
+	return color.RGBA{f(0), f(8), f(4), 255}
 }
 
 type sampleComment struct {
@@ -451,7 +540,7 @@ func marshalIssue(iss Issue) ([]byte, error) {
 			ID:      c.ID,
 			Body:    c.Body,
 			Created: formatTime(c.Created),
-			Author:  sampleUser{DisplayName: c.Author, Name: c.Author},
+			Author:  newSampleUser("", c.Author),
 		})
 	}
 	labels := iss.Labels
@@ -469,7 +558,7 @@ func marshalIssue(iss Issue) ([]byte, error) {
 		Created:     formatTime(iss.Created),
 		Updated:     formatTime(iss.Updated),
 		Comment:     sampleCommentList{Comments: comments, Total: iss.CommentTotal},
-		Reporter:    sampleUser{DisplayName: iss.Reporter, Name: "oblake"},
+		Reporter:    newSampleUser("", iss.Reporter),
 		Components:  sampleNames(iss.Components),
 		FixVersions: sampleNames(iss.FixVersions),
 		DueDate:     dateOnly(iss.Due),
@@ -497,7 +586,8 @@ func marshalIssue(iss Issue) ([]byte, error) {
 		f.IssueLinks = append(f.IssueLinks, link)
 	}
 	if iss.Assignee != "" {
-		f.Assignee = &sampleUser{Name: iss.Assignee, DisplayName: iss.AssigneeName}
+		u := newSampleUser(iss.Assignee, iss.AssigneeName)
+		f.Assignee = &u
 	}
 	return json.Marshal(sampleIssueWire{ID: iss.ID, Key: iss.Key, Fields: f})
 }

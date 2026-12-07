@@ -499,3 +499,38 @@ func TestProjectQuickFilters(t *testing.T) {
 		t.Fatal("filter not remembered")
 	}
 }
+
+func TestAvatarsDownloadOnceAndSkipStockPictures(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	owen := "https://jira.kite.test/secure/useravatar?ownerId=oblake"
+	if a.avatar(owen) != nil {
+		t.Fatal("picture before it downloaded")
+	}
+	show(t, tt, a)
+	bm := a.avatar(owen)
+	if bm == nil {
+		t.Fatal("no picture after download")
+	}
+	if w, _ := bm.Size(); w == 0 {
+		t.Fatal("empty picture")
+	}
+	if a.avatar(owen) != bm {
+		t.Fatal("picture decoded again")
+	}
+	if a.avatar("https://jira.kite.test/secure/useravatar?avatarId=10122") != nil {
+		t.Fatal("stock picture used instead of initials")
+	}
+}
+
+func TestSprintShowsGoalWithoutFollowingItsBoard(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/sprint/42")
+	tt := ui.NewTester(a.view, 1280, 800)
+	show(t, tt, a)
+	show(t, tt, a)
+	if !tt.HasText("Ship the ledger export without the blank screen.") {
+		t.Fatalf("no goal\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+}

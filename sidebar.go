@@ -129,7 +129,7 @@ func (a *App) sideFooter(c *ui.Context, k *colors) {
 		a.openSettings()
 	}
 	row.Children(func() {
-		ui.Avatar(c, who, nil)
+		ui.Avatar(c, who, a.avatar(a.me.Avatar))
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
 			ui.Text(c, site).FontSize(11).TextColor(k.textFaint).SingleLine().Ellipsis("…")

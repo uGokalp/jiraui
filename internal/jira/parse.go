@@ -204,11 +204,25 @@ func adfText(b []byte, depth int) string {
 }
 
 type rawUser struct {
-	Name        string `json:"name"`
-	Key         string `json:"key"`
-	DisplayName string `json:"displayName"`
-	Email       string `json:"emailAddress"`
-	AccountID   string `json:"accountId"`
+	Name        string            `json:"name"`
+	Key         string            `json:"key"`
+	DisplayName string            `json:"displayName"`
+	Email       string            `json:"emailAddress"`
+	AccountID   string            `json:"accountId"`
+	AvatarURLs  map[string]string `json:"avatarUrls"`
+}
+
+// avatar is the largest picture Jira offers of the user.
+func (u *rawUser) avatar() string {
+	if u == nil {
+		return ""
+	}
+	for _, size := range []string{"48x48", "32x32", "24x24", "16x16"} {
+		if v := u.AvatarURLs[size]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (u *rawUser) login() string {
@@ -375,12 +389,14 @@ func (r rawIssue) issue() Issue {
 	}
 	if r.Fields.Assignee != nil {
 		iss.Assignee = r.Fields.Assignee.login()
+		iss.AssigneeAvatar = r.Fields.Assignee.avatar()
 		iss.AssigneeName = r.Fields.Assignee.DisplayName
 		if iss.AssigneeName == "" {
 			iss.AssigneeName = iss.Assignee
 		}
 	}
 	if r.Fields.Reporter != nil {
+		iss.ReporterAvatar = r.Fields.Reporter.avatar()
 		iss.Reporter = r.Fields.Reporter.DisplayName
 		if iss.Reporter == "" {
 			iss.Reporter = r.Fields.Reporter.login()
@@ -397,7 +413,7 @@ func (r rawIssue) issue() Issue {
 				}
 			}
 			iss.Comments = append(iss.Comments, Comment{
-				ID: string(c.ID), Author: author, Body: string(c.Body), Created: parseTime(c.Created),
+				ID: string(c.ID), Author: author, Avatar: c.Author.avatar(), Body: string(c.Body), Created: parseTime(c.Created),
 			})
 		}
 	}
@@ -549,7 +565,7 @@ func parseUser(body []byte) (User, error) {
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return User{}, err
 	}
-	return User{Name: raw.login(), Display: raw.DisplayName, Email: raw.Email}, nil
+	return User{Name: raw.login(), Display: raw.DisplayName, Email: raw.Email, Avatar: raw.avatar()}, nil
 }
 
 func parseServer(body []byte) (Server, error) {

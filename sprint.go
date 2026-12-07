@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/jira"
+	"kite/internal/shelf"
 )
 
 func (a *App) boardPage(c *ui.Context, k *colors, r *ui.Route) {
@@ -105,6 +108,7 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 		}
 	}
 	a.mySprintsCached(force)
+	a.sprintMetaCached(id, force)
 	info := a.sprintInfo[id]
 	name := info.name
 	if name == "" {
@@ -271,7 +275,43 @@ func (a *App) issueCard(c *ui.Context, k *colors, iss jira.Issue) {
 		ui.Text(c, iss.Summary).FontSize(13).FontWeight(550).TextColor(k.text).Lines(1, 3)
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
-			ui.Avatar(c, assigneeLabel(iss), nil)
+			ui.Avatar(c, assigneeLabel(iss), a.avatar(iss.AssigneeAvatar))
 		})
 	})
+}
+
+// sprintMetaCached reads a sprint's own name, state and goal, for a sprint
+// whose board Kite does not ask about.
+func (a *App) sprintMetaCached(id int, force bool) {
+	key := "sprint:" + strconv.Itoa(id) + ":meta"
+	e, ok := a.fastRead(key, freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read(key, freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			s, et, notMod, err := c.Sprint(ctx, id, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(s)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
+	}
+	if len(e.Body) == 0 {
+		return
+	}
+	if d, ok := a.decoded[key]; ok && d.rev == e.Rev && e.Rev > 0 {
+		return
+	}
+	var s jira.Sprint
+	if json.Unmarshal(e.Body, &s) != nil || s.ID == 0 {
+		return
+	}
+	a.names["sprint:"+strconv.Itoa(s.ID)] = s.Name
+	a.sprintInfo[s.ID] = sprintMetaInfo{name: s.Name, goal: s.Goal, state: s.State}
+	if e.Rev > 0 {
+		a.decoded[key] = decodedEntry{rev: e.Rev, val: s}
+	}
 }

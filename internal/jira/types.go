@@ -17,6 +17,8 @@ type Issue struct {
 	Assignee       string    `json:"assignee,omitempty"`
 	AssigneeName   string    `json:"assigneeName,omitempty"`
 	Reporter       string    `json:"reporter,omitempty"`
+	AssigneeAvatar string    `json:"assigneeAvatar,omitempty"`
+	ReporterAvatar string    `json:"reporterAvatar,omitempty"`
 	ProjectKey     string    `json:"projectKey"`
 	ProjectName    string    `json:"projectName,omitempty"`
 	Labels         []string  `json:"labels,omitempty"`
@@ -82,6 +84,7 @@ type Field struct {
 type Comment struct {
 	ID      string    `json:"id"`
 	Author  string    `json:"author"`
+	Avatar  string    `json:"avatar,omitempty"`
 	Body    string    `json:"body"`
 	Created time.Time `json:"created,omitempty"`
 }
@@ -125,6 +128,7 @@ type User struct {
 	Name    string `json:"name"`
 	Display string `json:"display"`
 	Email   string `json:"email,omitempty"`
+	Avatar  string `json:"avatar,omitempty"`
 }
 
 // Server describes the site.

@@ -254,7 +254,7 @@ func (a *App) activity(c *ui.Context, k *colors, iss jira.Issue, bodies []string
 					body = bodies[i]
 				}
 				ui.Row(c.Key(com.ID)).Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Avatar(c, com.Author, nil).Size(30, 30).Radius(15).Shrink(0)
+					ui.Avatar(c, com.Author, a.avatar(com.Avatar)).Size(30, 30).Radius(15).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, com.Author).FontSize(13).FontWeight(650).TextColor(k.text)
@@ -305,9 +305,9 @@ func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 				}
 			})
 			a.card(c, k, "People", func(prop propFn) {
-				person(c, k, prop, "Assignee", assigneeLabel(iss))
+				a.person(c, k, prop, "Assignee", assigneeLabel(iss), iss.AssigneeAvatar)
 				if iss.Reporter != "" {
-					person(c, k, prop, "Reporter", iss.Reporter)
+					a.person(c, k, prop, "Reporter", iss.Reporter, iss.ReporterAvatar)
 				}
 			})
 			if iss.EpicKey != "" || iss.EpicName != "" || len(iss.Sprints) > 0 || iss.StoryPoints != "" || iss.Parent != nil {
@@ -469,10 +469,10 @@ func chips(c *ui.Context, k *colors, list []string) {
 	})
 }
 
-func person(c *ui.Context, k *colors, prop propFn, label, name string) {
+func (a *App) person(c *ui.Context, k *colors, prop propFn, label, name, avatar string) {
 	prop(label, func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Avatar(c, name, nil).Size(22, 22).Radius(11)
+			ui.Avatar(c, name, a.avatar(avatar)).Size(22, 22).Radius(11)
 			ui.Text(c, name).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…")
 		})
 	})
