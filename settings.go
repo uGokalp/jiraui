@@ -99,7 +99,7 @@ type sideChoice struct {
 // filters in use. Sprints load only for the boards that stay.
 func (a *App) sidebarChoices(c *ui.Context, k *colors) {
 	ui.Text(c, "Sidebar").FontSize(12).FontWeight(650).TextColor(k.textMuted)
-	ui.Text(c, "Choose what the sidebar lists. Active sprints come from the boards you keep, and only those boards are loaded.").FontSize(12).TextColor(k.textFaint)
+	ui.Text(c, "Choose what the sidebar lists. Active sprints are the ones your issues are in, plus the active sprint of each board you follow.").FontSize(12).TextColor(k.textFaint)
 	ui.SearchField(c, &a.sideQuery).Placeholder("Find a project, board or filter")
 	h := a.hiddenNow()
 
@@ -115,8 +115,8 @@ func (a *App) sidebarChoices(c *ui.Context, k *colors) {
 	boards := make([]sideChoice, 0, len(cb.list))
 	for _, b := range cb.list {
 		id := b.ID
-		boards = append(boards, sideChoice{key: "b" + strconv.Itoa(id), label: b.Name, detail: b.ProjectKey, hidden: a.boardHidden(id), set: func(hide bool) {
-			h.Boards = toggled(h.Boards, id, hide)
+		boards = append(boards, sideChoice{key: "b" + strconv.Itoa(id), label: b.Name, detail: b.ProjectKey, hidden: !a.boardFollowed(id), set: func(hide bool) {
+			h.Follow = toggled(h.Follow, id, !hide)
 		}})
 	}
 	cf, _ := a.filtersCached(false)
@@ -132,7 +132,7 @@ func (a *App) sidebarChoices(c *ui.Context, k *colors) {
 	for _, g := range []struct {
 		title string
 		items []sideChoice
-	}{{"Projects", projects}, {"Boards", boards}, {"Filters", filters}} {
+	}{{"Projects", projects}, {"Boards to follow", boards}, {"Filters", filters}} {
 		if a.choiceGroup(c, k, g.title, g.items) {
 			changed = true
 		}

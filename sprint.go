@@ -100,10 +100,11 @@ func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
 	// is unknown until a board fetch has run; the sidebar already asks for it.
 	cb, _ := a.boardsCached(false)
 	for i, bid := range cb.ids {
-		if !a.boardHidden(bid) {
+		if a.boardFollowed(bid) {
 			a.sprintsByKey(bid, cb.sprintKeys[i], force)
 		}
 	}
+	a.mySprintsCached(force)
 	info := a.sprintInfo[id]
 	name := info.name
 	if name == "" {
@@ -241,14 +242,14 @@ func (a *App) column(c *ui.Context, k *colors, name, category string, issues []j
 					ui.Text(c, "Nothing here").FontSize(12).TextColor(k.textFaint).Padding(8, 6)
 				}
 				for i := range issues {
-					a.card(c, k, issues[i])
+					a.issueCard(c, k, issues[i])
 				}
 			})
 		})
 	})
 }
 
-func (a *App) card(c *ui.Context, k *colors, iss jira.Issue) {
+func (a *App) issueCard(c *ui.Context, k *colors, iss jira.Issue) {
 	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(6).Radius(10).Background(k.card).Cursor(ui.CursorPointer)
 	if card.Hovered() {
 		card.Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.18))

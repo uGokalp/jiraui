@@ -141,6 +141,9 @@ type App struct {
 	hiddenRev                   uint64
 	sideQuery                   string
 	md                          *markdown.Options
+	folded                      []string
+	projectFilters              map[string]projectFilter
+	hiddenFields                []string
 	updateVersion               string
 	slow                        bool
 
@@ -383,11 +386,14 @@ func (a *App) issueCached(key string, force bool) (cachedIssue, shelf.Entry) {
 	var ci cachedIssue
 	if len(e.Body) > 0 {
 		_ = json.Unmarshal(e.Body, &ci.iss)
-		ci.desc = wiki.ToMarkdown(ci.iss.Description)
-		ci.env = wiki.ToMarkdown(ci.iss.Environment)
+		a.projectsCached(false)
+		own := ci.iss.ProjectKey
+		opts := wiki.Options{IsProject: func(p string) bool { return p == own || a.names["project:"+p] != "" }}
+		ci.desc = wiki.ToMarkdownWith(ci.iss.Description, opts)
+		ci.env = wiki.ToMarkdownWith(ci.iss.Environment, opts)
 		ci.comments = make([]string, len(ci.iss.Comments))
 		for i, com := range ci.iss.Comments {
-			ci.comments[i] = wiki.ToMarkdown(com.Body)
+			ci.comments[i] = wiki.ToMarkdownWith(com.Body, opts)
 		}
 		if e.Rev > 0 {
 			a.decoded[cacheKey] = decodedEntry{rev: e.Rev, val: ci}
@@ -484,6 +490,50 @@ func (a *App) boardsCached(force bool) (cachedBoards, shelf.Entry) {
 		}
 	}
 	return cb, e
+}
+
+// mySprintsCached is the active sprints that hold the user's issues.
+func (a *App) mySprintsCached(force bool) ([]jira.Sprint, shelf.Entry) {
+	const key = "mysprints"
+	e, ok := a.fastRead(key, freshMeta, force)
+	if !ok {
+		c := a.client
+		e = a.read(key, freshMeta, false, force, func(ctx context.Context, etag string) (shelf.Result, error) {
+			list, et, notMod, err := c.MySprints(ctx, etag)
+			if err != nil {
+				return shelf.Result{}, err
+			}
+			if notMod {
+				return shelf.Result{NotModified: true, ETag: et}, nil
+			}
+			b, err := json.Marshal(list)
+			return shelf.Result{Body: b, ETag: et}, err
+		})
+	}
+	if e.Rev > 0 {
+		if d, ok := a.decoded[key]; ok && d.rev == e.Rev {
+			if list, ok := d.val.([]jira.Sprint); ok {
+				return list, e
+			}
+		}
+	}
+	var list []jira.Sprint
+	if len(e.Body) > 0 {
+		_ = json.Unmarshal(e.Body, &list)
+		for _, s := range list {
+			a.names["sprint:"+strconv.Itoa(s.ID)] = s.Name
+			info := a.sprintInfo[s.ID]
+			info.name, info.state = s.Name, "active"
+			if s.Goal != "" {
+				info.goal = s.Goal
+			}
+			a.sprintInfo[s.ID] = info
+		}
+		if e.Rev > 0 {
+			a.decoded[key] = decodedEntry{rev: e.Rev, val: list}
+		}
+	}
+	return list, e
 }
 
 func (a *App) sprints(boardID int, force bool) ([]jira.Sprint, shelf.Entry) {
@@ -830,14 +880,17 @@ type settings struct {
 	Active     int      `json:"active,omitempty"`
 	Recent     []string `json:"recent,omitempty"`
 
-	Hidden map[string]hiddenItems `json:"hidden,omitempty"`
+	Hidden         map[string]hiddenItems   `json:"hidden,omitempty"`
+	Folded         []string                 `json:"folded,omitempty"`
+	HiddenFields   []string                 `json:"hiddenFields,omitempty"`
+	ProjectFilters map[string]projectFilter `json:"projectFilters,omitempty"`
 }
 
 // hiddenItems are what one site keeps out of the sidebar.
 type hiddenItems struct {
 	Projects []string `json:"projects,omitempty"`
-	Boards   []int    `json:"boards,omitempty"`
 	Filters  []string `json:"filters,omitempty"`
+	Follow   []int    `json:"follow,omitempty"`
 }
 
 func (a *App) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }
@@ -867,6 +920,7 @@ func (a *App) load() {
 	a.sideHidden = s.SideHidden
 	a.recent = s.Recent
 	a.hidden = s.Hidden
+	a.folded, a.hiddenFields, a.projectFilters = s.Folded, s.HiddenFields, s.ProjectFilters
 	a.secret = strings.TrimSpace(a.loadSecret())
 	applyAppearance(a.appearance)
 	if s.Sample || a.baseURL == "" {
@@ -902,7 +956,7 @@ func (a *App) marshalSettings() []byte {
 		BaseURL: a.baseURL, Auth: a.auth, User: a.user, CAFile: a.caFile,
 		Appearance: a.appearance, Lanes: a.lanes, Sidebar: a.sideW, SideHidden: a.sideHidden,
 		Sample: a.sample, Slow: a.slow, Active: a.active, Recent: a.recent,
-		Hidden: a.hidden,
+		Hidden: a.hidden, Folded: a.folded, HiddenFields: a.hiddenFields, ProjectFilters: a.projectFilters,
 	}
 	s.Tabs = make([]string, len(a.tabs))
 	for i, t := range a.tabs {

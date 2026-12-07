@@ -295,3 +295,24 @@ func FuzzToMarkdown(f *testing.F) {
 		_ = Plain(s)
 	})
 }
+
+func TestIssueKeysLinkToKnownProjects(t *testing.T) {
+	o := Options{IsProject: func(k string) bool { return k == "PLAT" || k == "BILL" }}
+	cases := []struct{ in, want string }{
+		{"Blocked by PLAT-131.", "Blocked by [PLAT-131](/issue/PLAT-131)."},
+		{"See [PLAT-7] and [the bug|BILL-20]", "See [PLAT-7](/issue/PLAT-7) and [the bug](/issue/BILL-20)"},
+		{"UTF-8 and SHA-256 stay text", "UTF-8 and SHA-256 stay text"},
+		{"[PLAT-1 notes|https://x.test/a]", "[PLAT-1 notes](https://x.test/a)"},
+		{"{{PLAT-9}} is code", "`PLAT-9` is code"},
+		{"XPLAT-9 and PLAT-9x stay", "XPLAT-9 and PLAT-9x stay"},
+		{"https://jira.test/browse/PLAT-3", "https://jira.test/browse/PLAT-3"},
+	}
+	for _, tc := range cases {
+		if got := ToMarkdownWith(tc.in, o); got != tc.want {
+			t.Errorf("ToMarkdownWith(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := ToMarkdown("PLAT-131"); got != "PLAT-131" {
+		t.Errorf("without options got %q", got)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,6 +42,9 @@ type Client struct {
 	Secret   string
 	HTTP     *http.Client
 	SampleRT *SampleTransport
+
+	sprintMu    sync.Mutex
+	sprintField string
 }
 
 // New builds a client for a Data Center site. caFile is an optional PEM
@@ -242,12 +246,27 @@ func (c *Client) Issue(ctx context.Context, key, etag string) (Issue, string, bo
 	q := url.Values{}
 	q.Set("fields", "*all")
 	q.Set("expand", "names")
+	links := make(chan []WebLink, 1)
+	go func() { links <- c.webLinks(ctx, key) }()
 	res, err := c.get(ctx, apiRoot+"/issue/"+url.PathEscape(key), q, etag)
 	if err != nil || res.code == http.StatusNotModified {
 		return Issue{}, res.etag, res.code == http.StatusNotModified, err
 	}
 	iss, err := parseIssue(res.body)
+	if err == nil {
+		iss.WebLinks = <-links
+	}
 	return iss, res.etag, false, err
+}
+
+// webLinks reads the remote links of an issue. A site that refuses them
+// still shows the issue, so errors leave the list empty.
+func (c *Client) webLinks(ctx context.Context, key string) []WebLink {
+	res, err := c.get(ctx, apiRoot+"/issue/"+url.PathEscape(key)+"/remotelink", nil, "")
+	if err != nil {
+		return nil
+	}
+	return parseWebLinks(res.body)
 }
 
 func (c *Client) Projects(ctx context.Context, etag string) ([]Project, string, bool, error) {
@@ -366,4 +385,63 @@ func (c *Client) SprintIssues(ctx context.Context, sprintID, start, limit int, e
 	}
 	page, err := parsePage(res.body)
 	return page, res.etag, false, err
+}
+
+// MySprintsJQL finds the issues of open sprints the signed-in user takes
+// part in: assigned, reported or watched.
+const MySprintsJQL = "sprint in openSprints() AND (assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser())"
+
+// SprintField returns the id of the Sprint field, which every site names
+// differently, such as customfield_10004.
+func (c *Client) SprintField(ctx context.Context) (string, error) {
+	c.sprintMu.Lock()
+	id := c.sprintField
+	c.sprintMu.Unlock()
+	if id != "" {
+		return id, nil
+	}
+	res, err := c.get(ctx, apiRoot+"/field", nil, "")
+	if err != nil {
+		return "", err
+	}
+	id = parseSprintField(res.body)
+	if id == "" {
+		return "", errors.New("jira: this site has no Sprint field")
+	}
+	c.sprintMu.Lock()
+	c.sprintField = id
+	c.sprintMu.Unlock()
+	return id, nil
+}
+
+// MySprints returns the active sprints that hold issues of the signed-in
+// user, the sprints of their team, without asking every board.
+func (c *Client) MySprints(ctx context.Context, etag string) ([]Sprint, string, bool, error) {
+	field, err := c.SprintField(ctx)
+	if err != nil {
+		return nil, "", false, err
+	}
+	q := url.Values{}
+	q.Set("jql", MySprintsJQL)
+	q.Set("maxResults", "200")
+	q.Set("fields", field)
+	res, err := c.get(ctx, apiRoot+"/search", q, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	list, err := parseIssueSprints(res.body, field)
+	return list, res.etag, false, err
+}
+
+// Components returns the names of a project's components.
+func (c *Client) Components(ctx context.Context, project, etag string) ([]string, string, bool, error) {
+	res, err := c.get(ctx, apiRoot+"/project/"+url.PathEscape(project)+"/components", nil, etag)
+	if err != nil || res.code == http.StatusNotModified {
+		return nil, res.etag, res.code == http.StatusNotModified, err
+	}
+	var raw []rawNamed
+	if err := json.Unmarshal(res.body, &raw); err != nil {
+		return nil, "", false, err
+	}
+	return names(raw), res.etag, false, nil
 }

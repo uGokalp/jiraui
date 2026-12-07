@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,7 +13,7 @@ import (
 )
 
 func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path string) {
-	mine := path == "/work"
+	mine := path == "/work" || strings.Contains(jql, "assignee = currentUser()")
 	page := pageNum(r.Query("page"))
 	force := a.refreshPage
 	a.refreshPage = false

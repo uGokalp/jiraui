@@ -564,3 +564,31 @@ func parseServer(body []byte) (Server, error) {
 	}
 	return Server{Title: raw.Title, Version: raw.Version, BaseURL: raw.BaseURL, Deployment: raw.Deployment}, nil
 }
+
+func parseWebLinks(body []byte) []WebLink {
+	var raw []struct {
+		Relationship string `json:"relationship"`
+		Object       struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"object"`
+		Application struct {
+			Name string `json:"name"`
+		} `json:"application"`
+	}
+	if json.Unmarshal(body, &raw) != nil {
+		return nil
+	}
+	var out []WebLink
+	for _, r := range raw {
+		if r.Object.URL == "" {
+			continue
+		}
+		title := r.Object.Title
+		if title == "" {
+			title = r.Object.URL
+		}
+		out = append(out, WebLink{Title: title, URL: r.Object.URL, Relation: r.Relationship, Source: r.Application.Name})
+	}
+	return out
+}

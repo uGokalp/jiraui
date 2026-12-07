@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -407,12 +409,15 @@ func TestSidebarHidesChosenItems(t *testing.T) {
 			t.Fatalf("%q missing before hiding\n%s", name, strings.Join(tt.Texts(), "\n"))
 		}
 	}
-	a.setHidden(hiddenItems{Projects: []string{"BILL"}, Boards: []int{8}, Filters: []string{"2"}})
+	a.setHidden(hiddenItems{Projects: []string{"BILL"}, Filters: []string{"2"}})
 	show(t, tt, a)
-	for _, name := range []string{"Billing", "Billing November", "In review"} {
-		if tt.HasText(name) {
+	for _, name := range []string{"Billing", "In review"} {
+		if slices.Contains(tt.Texts(), name) {
 			t.Fatalf("%q still in the sidebar", name)
 		}
+	}
+	if !tt.HasText("Billing November") {
+		t.Fatal("a sprint of my own went missing with its project")
 	}
 	if !tt.HasText("Platform Core") || !tt.HasText("Platform 42") || !tt.HasText("Open bugs") {
 		t.Fatalf("kept items went missing\n%s", strings.Join(tt.Texts(), "\n"))
@@ -433,5 +438,64 @@ func TestIssueShowsDetailsAndActivity(t *testing.T) {
 	}
 	if tt.HasText("h3. Steps to reproduce") || tt.HasText("{code:go}") {
 		t.Fatal("wiki markup shown raw")
+	}
+}
+
+func TestIssueKeyInDescriptionOpensIssue(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/issue/PLAT-128")
+	tt := ui.NewTester(a.view, 1280, 1600)
+	show(t, tt, a)
+	tt.Advance(time.Second)
+	show(t, tt, a)
+	if !tt.HasText("Export runbook") || !tt.HasText("Web links") {
+		t.Fatalf("web links missing\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	a.followLink("/issue/PLAT-131")
+	show(t, tt, a)
+	if got := a.tab().Router.Location(); !strings.HasSuffix(got, "PLAT-131") {
+		t.Fatalf("link went to %q", got)
+	}
+}
+
+func TestHiddenFieldStaysHidden(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/issue/PLAT-128")
+	tt := ui.NewTester(a.view, 1280, 1600)
+	show(t, tt, a)
+	tt.Advance(time.Second)
+	show(t, tt, a)
+	if !tt.HasText("Team") {
+		t.Fatal("no Team field")
+	}
+	a.hiddenFields = toggled(a.hiddenFields, "Team", true)
+	a.folded = toggled(a.folded, "Dates", true)
+	show(t, tt, a)
+	if slices.Contains(tt.Texts(), "Team") || tt.HasText("Due") || !tt.HasText("1 hidden") {
+		t.Fatalf("hidden field or folded card still shows\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	var s settings
+	if err := json.Unmarshal(a.marshalSettings(), &s); err != nil || !slices.Contains(s.HiddenFields, "Team") || !slices.Contains(s.Folded, "Dates") {
+		t.Fatalf("not saved: %+v %v", s, err)
+	}
+}
+
+func TestProjectQuickFilters(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/project/PLAT")
+	tt := ui.NewTester(a.view, 1280, 1400)
+	show(t, tt, a)
+	if !tt.HasText("Avatar initials collide for similar names") {
+		t.Fatalf("project list\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	if err := tt.Click("Assigned to me"); err != nil {
+		t.Fatal(err)
+	}
+	show(t, tt, a)
+	if tt.HasText("Avatar initials collide for similar names") || !tt.HasText("Webhook retries drop the third attempt") {
+		t.Fatalf("filter did not apply\n%s", strings.Join(tt.Texts(), "\n"))
+	}
+	if !slices.Contains(a.projectFilters["PLAT"].Quick, "mine") {
+		t.Fatal("filter not remembered")
 	}
 }

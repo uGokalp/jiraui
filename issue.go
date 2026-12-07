@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Scroll(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(22, 40, 64, 40).MaxWidth(820).Children(func() {
+			ui.Column(c).Padding(22, 40, 64, 40).MaxWidth(820).Selectable().Children(func() {
 				a.breadcrumb(c, k, iss)
 				ui.Text(c, iss.Summary).FontSize(22).FontWeight(650).TextColor(k.text).Padding(6, 0, 0, 0)
 				section(c, k, "Description", "", func() {
@@ -57,6 +58,11 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 						a.linkList(c, k, iss.Links)
 					})
 				}
+				if len(iss.WebLinks) > 0 {
+					section(c, k, "Web links", fmtInt(len(iss.WebLinks)), func() {
+						a.webLinks(c, k, iss.WebLinks)
+					})
+				}
 				a.activity(c, k, iss, ci.comments)
 			})
 		})
@@ -66,9 +72,66 @@ func (a *App) issuePage(c *ui.Context, k *colors, r *ui.Route, key string) {
 
 func (a *App) prose(c *ui.Context, md string) {
 	if a.md == nil {
-		a.md = &markdown.Options{Theme: &markdown.Theme{FontSize: 14}}
+		a.md = &markdown.Options{Theme: &markdown.Theme{FontSize: 14}, OnLink: a.followLink}
 	}
 	markdown.View(c, md, a.md)
+}
+
+// followLink opens issue keys and links to this site's issues in Kite,
+// and everything else in the browser.
+func (a *App) followLink(u string) {
+	if key, ok := strings.CutPrefix(u, "/issue/"); ok {
+		a.openIssue(key, false)
+		return
+	}
+	if base := strings.TrimRight(a.baseURL, "/"); base != "" {
+		if rest, ok := strings.CutPrefix(u, base+"/browse/"); ok {
+			key, _, _ := strings.Cut(rest, "?")
+			if looksLikeKey(key) {
+				a.openIssue(key, false)
+				return
+			}
+		}
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "mailto:") {
+		a.services.OpenURL(u)
+	}
+}
+
+func (a *App) webLinks(c *ui.Context, k *colors, links []jira.WebLink) {
+	ui.Column(c).Radius(10).Border(1, k.line).Clip().Children(func() {
+		for i, l := range links {
+			row := ui.Row(c.Key(l.URL+"#"+fmtInt(i))).Height(38).Padding(0, 12).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Role(ui.RoleLink).Label(l.Title).Tooltip(l.URL)
+			if i > 0 {
+				row.BorderWidth(1, 0, 0, 0).BorderColor(k.line)
+			}
+			if row.Hovered() {
+				row.Background(k.hover)
+			}
+			if row.Clicked() {
+				a.followLink(l.URL)
+			}
+			row.ContextMenu(func(m *ui.Menu) {
+				if m.Item("Open Link").Chosen() {
+					a.followLink(l.URL)
+				}
+				if m.Item("Copy Link").Chosen() {
+					a.services.WriteClipboard(l.URL)
+				}
+			})
+			row.Children(func() {
+				if l.Relation != "" {
+					ui.Text(c, l.Relation).FontSize(12).TextColor(k.textFaint).Width(96).Shrink(0).SingleLine().Ellipsis("…")
+				}
+				ui.Icon(c, icon("globe")).Size(13, 13).TextColor(k.textMuted)
+				ui.Text(c, l.Title).FontSize(13).TextColor(k.accent).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if l.Source != "" {
+					ui.Text(c, l.Source).FontSize(12).TextColor(k.textFaint).Shrink(0)
+				}
+			})
+		}
+	})
 }
 
 func section(c *ui.Context, k *colors, title, count string, body func()) {
@@ -207,8 +270,8 @@ func (a *App) activity(c *ui.Context, k *colors, iss jira.Issue, bodies []string
 
 func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 	ui.Scroll(c).Width(sidePanelW).Shrink(0).MinHeight(0).Background(k.well).Children(func() {
-		ui.Column(c).Padding(16).Gap(14).Children(func() {
-			card(c, k, "Details", func(prop propFn) {
+		ui.Column(c).Padding(16).Gap(14).Selectable().Children(func() {
+			a.card(c, k, "Details", func(prop propFn) {
 				prop("Type", func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, typeIcon(iss.Type)).Size(14, 14).TextColor(typeColor(k, iss.Type))
@@ -241,14 +304,14 @@ func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 					prop("Labels", func() { chips(c, k, iss.Labels) })
 				}
 			})
-			card(c, k, "People", func(prop propFn) {
+			a.card(c, k, "People", func(prop propFn) {
 				person(c, k, prop, "Assignee", assigneeLabel(iss))
 				if iss.Reporter != "" {
 					person(c, k, prop, "Reporter", iss.Reporter)
 				}
 			})
 			if iss.EpicKey != "" || iss.EpicName != "" || len(iss.Sprints) > 0 || iss.StoryPoints != "" || iss.Parent != nil {
-				card(c, k, "Planning", func(prop propFn) {
+				a.card(c, k, "Planning", func(prop propFn) {
 					if len(iss.Sprints) > 0 {
 						prop("Sprint", func() { value(c, k, iss.Sprints[len(iss.Sprints)-1]) })
 					}
@@ -269,7 +332,7 @@ func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 				})
 			}
 			if iss.Estimate != "" || iss.Remaining != "" || iss.Spent != "" {
-				card(c, k, "Time tracking", func(prop propFn) {
+				a.card(c, k, "Time tracking", func(prop propFn) {
 					timeBar(c, k, iss)
 					if iss.Estimate != "" {
 						prop("Estimated", func() { value(c, k, iss.Estimate) })
@@ -283,13 +346,13 @@ func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 				})
 			}
 			if len(iss.Extra) > 0 {
-				card(c, k, "More fields", func(prop propFn) {
+				a.card(c, k, "More fields", func(prop propFn) {
 					for _, f := range iss.Extra {
 						prop(f.Name, func() { fieldValue(c, k, f) })
 					}
 				})
 			}
-			card(c, k, "Dates", func(prop propFn) {
+			a.card(c, k, "Dates", func(prop propFn) {
 				dateProp(c, k, prop, "Created", iss.Created)
 				dateProp(c, k, prop, "Updated", iss.Updated)
 				if !iss.Due.IsZero() {
@@ -308,17 +371,82 @@ func (a *App) properties(c *ui.Context, k *colors, iss jira.Issue) {
 
 type propFn func(label string, build func())
 
-func card(c *ui.Context, k *colors, title string, body func(prop propFn)) {
+// card is one group of the side panel. Its title folds it, a field's menu
+// or hover button hides that field, and both are remembered.
+func (a *App) card(c *ui.Context, k *colors, title string, body func(prop propFn)) {
+	folded := slices.Contains(a.folded, title)
 	ui.Column(c.Key(title)).Gap(6).Children(func() {
-		ui.Text(c, title).FontSize(11).FontWeight(650).TextColor(k.textFaint).Padding(0, 4)
+		head := ui.Row(c).Gap(4).Padding(0, 4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Role(ui.RoleButton).Label(title).Expanded(!folded)
+		if head.Clicked() {
+			a.folded = toggled(a.folded, title, !folded)
+			a.save()
+		}
+		head.Children(func() {
+			chevron := "chevron-down"
+			if folded {
+				chevron = "chevron-right"
+			}
+			ui.Icon(c, icon(chevron)).Size(11, 11).TextColor(k.textFaint)
+			ui.Text(c, title).FontSize(11).FontWeight(650).TextColor(k.textFaint)
+		})
+		if folded {
+			return
+		}
+		var hidden []string
 		ui.Column(c).Radius(10).Background(k.card).Padding(4, 0).Children(func() {
 			body(func(label string, build func()) {
-				ui.Row(c.Key(label)).Gap(10).Padding(7, 14).MinHeight(34).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(12).TextColor(k.textMuted).Width(96).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Children(build)
-				})
+				if slices.Contains(a.hiddenFields, label) {
+					hidden = append(hidden, label)
+					return
+				}
+				a.propRow(c, k, label, build)
 			})
+			if len(hidden) > 0 {
+				ui.Row(c).Padding(4, 10, 2, 10).Children(func() {
+					ui.PopoverMenuButton(c, fmtInt(len(hidden))+" hidden", func(m *ui.Menu) {
+						for _, label := range hidden {
+							if m.Item("Show " + label).Chosen() {
+								a.hiddenFields = toggled(a.hiddenFields, label, false)
+								a.save()
+							}
+						}
+						m.Separator()
+						if m.Item("Show All").Chosen() {
+							for _, label := range hidden {
+								a.hiddenFields = toggled(a.hiddenFields, label, false)
+							}
+							a.save()
+						}
+					}).FontSize(11.5)
+				})
+			}
 		})
+	})
+}
+
+func (a *App) propRow(c *ui.Context, k *colors, label string, build func()) {
+	hide := func() {
+		a.hiddenFields = toggled(a.hiddenFields, label, true)
+		a.save()
+	}
+	row := ui.Row(c.Key(label)).Gap(10).Padding(7, 8, 7, 14).MinHeight(34).AlignItems(ui.Center)
+	row.ContextMenu(func(m *ui.Menu) {
+		m.EditItems()
+		m.Separator()
+		if m.Item("Hide " + label).Chosen() {
+			hide()
+		}
+	})
+	hovered := row.Hovered()
+	row.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(k.textMuted).Width(96).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Children(build)
+		if hovered {
+			iconButton(c, k, "eye-off", "Hide "+label, 20, 11).Shrink(0).Tooltip("Hide this field").OnClick(hide)
+		} else {
+			ui.Box(c).Size(20, 20).Shrink(0)
+		}
 	})
 }
 
@@ -360,17 +488,39 @@ func dateProp(c *ui.Context, k *colors, prop propFn, label string, t time.Time) 
 }
 
 func (a *App) refLink(c *ui.Context, k *colors, key string) {
-	b := ui.Box(c).Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(key)
+	summary := ""
+	if ci, _ := a.issueCached(key, false); ci.iss.Summary != "" {
+		summary = ci.iss.Summary
+	}
+	b := ui.Column(c).Gap(2).Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(key)
 	ink := k.accent
 	if b.Hovered() {
 		ink = ink.Alpha(0.75)
 	}
 	b.Children(func() {
 		ui.Text(c, key).FontSize(13).FontWeight(600).TextColor(ink)
+		if summary != "" {
+			ui.Text(c, summary).FontSize(12.5).TextColor(k.text).Lines(1, 2)
+		}
 	})
 	if b.Clicked() {
-		a.openIssue(key, false)
+		a.openIssue(key, b.ClickModifiers()&(ui.Cmd|ui.Ctrl) != 0)
 	}
+	b.ContextMenu(func(m *ui.Menu) {
+		if m.Item("Open").Chosen() {
+			a.openIssue(key, false)
+		}
+		if m.Item("Open in New Tab").Chosen() {
+			a.openIssue(key, true)
+		}
+		m.Separator()
+		if m.Item("Copy Key").Chosen() {
+			a.services.WriteClipboard(key)
+		}
+		if summary != "" && m.Item("Copy Summary").Chosen() {
+			a.services.WriteClipboard(summary)
+		}
+	})
 }
 
 func timeBar(c *ui.Context, k *colors, iss jira.Issue) {

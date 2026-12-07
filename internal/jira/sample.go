@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,8 +121,36 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 			{"id": "1", "name": "Open bugs", "jql": `issuetype = Bug AND resolution = Unresolved ORDER BY updated DESC`},
 			{"id": "2", "name": "In review", "jql": `status = "In Review" ORDER BY updated DESC`},
 		})
+	case strings.HasPrefix(path, "/rest/api/2/project/") && strings.HasSuffix(path, "/components"):
+		if strings.Contains(path, "/PLAT/") {
+			return ok([]map[string]string{{"name": "Exports"}, {"name": "Search"}, {"name": "Workers"}})
+		}
+		return ok([]map[string]string{})
+	case path == "/rest/api/2/field":
+		var list []map[string]any
+		for id, name := range sampleCustomIDs {
+			f := map[string]any{"id": id, "name": name, "custom": true, "schema": map[string]string{}}
+			if name == "Sprint" {
+				f["schema"] = map[string]string{"custom": "com.pyxis.greenhopper.jira:gh-sprint"}
+			}
+			list = append(list, f)
+		}
+		return ok(list)
+	case path == "/rest/api/2/search" && q.Get("jql") == MySprintsJQL:
+		return sampleMySprints()
 	case path == "/rest/api/2/search":
 		return sampleSearch(q)
+	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/remotelink"):
+		key := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/api/2/issue/"), "/remotelink")
+		var links []map[string]any
+		if key == "PLAT-128" {
+			links = append(links, map[string]any{
+				"relationship": "mentioned in",
+				"object":       map[string]string{"url": "https://wiki.kite.test/display/PLAT/Export+runbook", "title": "Export runbook"},
+				"application":  map[string]string{"name": "Confluence"},
+			})
+		}
+		return ok(links)
 	case strings.HasPrefix(path, "/rest/api/2/issue/"):
 		key := strings.TrimPrefix(path, "/rest/api/2/issue/")
 		key, _, _ = strings.Cut(key, "/")
@@ -507,6 +536,12 @@ func matchClauses(s seed, clauses []string) bool {
 		}
 		switch field {
 		case "assignee":
+			if op == "is" {
+				if s.Assignee != "" {
+					return false
+				}
+				continue
+			}
 			if op != "=" {
 				return false
 			}
@@ -536,6 +571,23 @@ func matchClauses(s seed, clauses []string) bool {
 			if op == "=" && !strings.EqualFold(s.Status, val) {
 				return false
 			}
+		case "reporter":
+			if op == "=" && strings.EqualFold(val, "currentUser()") {
+				return false
+			}
+		case "statuscategory":
+			want := map[string]string{"to do": "new", "in progress": "indeterminate", "done": "done"}[strings.ToLower(val)]
+			if op == "=" && s.StatusCategory != want {
+				return false
+			}
+		case "component":
+			if op == "=" && !slices.ContainsFunc(s.Components, func(c string) bool { return strings.EqualFold(c, val) }) {
+				return false
+			}
+		case "sprint":
+			if op == "in" && s.Sprint != 42 && s.Sprint != 12 {
+				return false
+			}
 		case "text":
 			if op != "~" {
 				return false
@@ -559,8 +611,8 @@ func parseClause(clause string) (field, op, val string, ok bool) {
 		return "", "", "", false
 	}
 	field = strings.ToLower(parts[0])
-	op = parts[1]
-	if op != "=" && op != "!=" && op != "~" {
+	op = strings.ToLower(parts[1])
+	if op != "=" && op != "!=" && op != "~" && op != "is" && op != "in" && op != ">=" {
 		return "", "", "", false
 	}
 	rest := strings.TrimSpace(clause[len(parts[0]):])
@@ -637,4 +689,22 @@ func SampleClient() *Client {
 		HTTP:     &http.Client{Transport: rt},
 		SampleRT: rt,
 	}
+}
+
+func sampleMySprints() ([]byte, int, error) {
+	var issues []map[string]any
+	for _, s := range sampleSeeds() {
+		if s.Assignee != "mchen" || (s.Sprint != 42 && s.Sprint != 12) {
+			continue
+		}
+		board := 7
+		if s.Sprint == 12 {
+			board = 8
+		}
+		issues = append(issues, map[string]any{"key": s.Key, "fields": map[string]any{
+			"customfield_10004": []map[string]any{{"id": s.Sprint, "name": sampleSprintName(s.Sprint), "state": "active", "boardId": board}},
+		}})
+	}
+	b, err := json.Marshal(map[string]any{"startAt": 0, "maxResults": 200, "total": len(issues), "issues": issues})
+	return b, http.StatusOK, err
 }

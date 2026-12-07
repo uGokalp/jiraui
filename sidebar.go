@@ -4,6 +4,8 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+
+	"kite/internal/jira"
 )
 
 func (a *App) sidebar(c *ui.Context, k *colors) {
@@ -50,10 +52,11 @@ func (a *App) sidebar(c *ui.Context, k *colors) {
 }
 
 func (a *App) sprintSection(c *ui.Context) {
+	mine, me := a.mySprintsCached(false)
 	cb, be := a.boardsCached(false)
-	sig := uint64(be.Rev)*1099511628211 ^ a.hiddenRev<<32
+	sig := uint64(be.Rev)*1099511628211 ^ uint64(me.Rev)<<20 ^ a.hiddenRev<<40
 	for i, bid := range cb.ids {
-		if a.boardHidden(bid) {
+		if !a.boardFollowed(bid) {
 			continue
 		}
 		_, se := a.sprintsByKey(bid, cb.sprintKeys[i], false)
@@ -61,19 +64,26 @@ func (a *App) sprintSection(c *ui.Context) {
 	}
 	if !a.activeSprints.valid || a.activeSprints.sig != sig {
 		var items []activeSprintItem
+		seen := map[int]bool{}
+		add := func(s jira.Sprint) {
+			if seen[s.ID] {
+				return
+			}
+			seen[s.ID] = true
+			idStr := strconv.Itoa(s.ID)
+			items = append(items, activeSprintItem{sprint: s, key: "s" + idStr, path: "/sprint/" + idStr})
+		}
+		for _, s := range mine {
+			add(s)
+		}
 		for i, bid := range cb.ids {
-			if a.boardHidden(bid) {
+			if !a.boardFollowed(bid) {
 				continue
 			}
 			sprints, _ := a.sprintsByKey(bid, cb.sprintKeys[i], false)
 			for _, s := range sprints {
 				if s.State == "active" {
-					idStr := strconv.Itoa(s.ID)
-					items = append(items, activeSprintItem{
-						sprint: s,
-						key:    "s" + idStr,
-						path:   "/sprint/" + idStr,
-					})
+					add(s)
 				}
 			}
 		}

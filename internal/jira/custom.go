@@ -98,15 +98,122 @@ func sprintNames(raw json.RawMessage) []string {
 				out = append(out, s)
 			}
 		case string:
-			if _, rest, ok := strings.Cut(x, "name="); ok {
-				name, _, _ := strings.Cut(rest, ",startDate=")
-				name, _, _ = strings.Cut(name, ",goal=")
-				name = strings.TrimSuffix(name, "]")
-				if name != "" {
-					out = append(out, name)
-				}
+			if name := legacySprint(x).Name; name != "" {
+				out = append(out, name)
 			}
 		}
 	}
+	return out
+}
+
+func parseSprintField(body []byte) string {
+	var list []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Schema struct {
+			Custom string `json:"custom"`
+		} `json:"schema"`
+	}
+	if json.Unmarshal(body, &list) != nil {
+		return ""
+	}
+	for _, f := range list {
+		if f.Schema.Custom == "com.pyxis.greenhopper.jira:gh-sprint" {
+			return f.ID
+		}
+	}
+	for _, f := range list {
+		if strings.EqualFold(f.Name, "Sprint") && strings.HasPrefix(f.ID, "customfield_") {
+			return f.ID
+		}
+	}
+	return ""
+}
+
+// parseIssueSprints collects the active sprints named in the Sprint field
+// of a page of issues, once each, in the order they first appear.
+func parseIssueSprints(body []byte, field string) ([]Sprint, error) {
+	var page struct {
+		Issues []struct {
+			Fields map[string]json.RawMessage `json:"fields"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	var out []Sprint
+	seen := map[int]bool{}
+	for _, iss := range page.Issues {
+		for _, s := range sprintValues(iss.Fields[field]) {
+			if s.ID == 0 || seen[s.ID] || !strings.EqualFold(s.State, "active") {
+				continue
+			}
+			seen[s.ID] = true
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func sprintValues(raw json.RawMessage) []Sprint {
+	var list []any
+	if len(raw) == 0 || json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	var out []Sprint
+	for _, e := range list {
+		switch x := e.(type) {
+		case map[string]any:
+			s := Sprint{}
+			if v, ok := x["id"].(float64); ok {
+				s.ID = int(v)
+			}
+			if v, ok := x["boardId"].(float64); ok {
+				s.BoardID = int(v)
+			}
+			s.Name, _ = x["name"].(string)
+			s.State, _ = x["state"].(string)
+			s.Goal, _ = x["goal"].(string)
+			out = append(out, s)
+		case string:
+			out = append(out, legacySprint(x))
+		}
+	}
+	return out
+}
+
+// legacySprint reads "...Sprint@1f[id=4,rapidViewId=7,state=ACTIVE,name=Sprint 4,goal=...,startDate=...]".
+// Names and goals may hold commas, so each value runs to the next known key.
+func legacySprint(s string) Sprint {
+	open := strings.IndexByte(s, '[')
+	if open < 0 {
+		return Sprint{}
+	}
+	body := strings.TrimSuffix(s[open+1:], "]")
+	keys := []string{"id", "rapidViewId", "state", "name", "goal", "startDate", "endDate", "completeDate", "activatedDate", "sequence", "synced", "autoStartStop", "incompleteIssuesDestinationId"}
+	vals := map[string]string{}
+	i := 0
+	for i < len(body) {
+		eq := strings.IndexByte(body[i:], '=')
+		if eq < 0 {
+			break
+		}
+		key := body[i : i+eq]
+		start := i + eq + 1
+		end := len(body)
+		for _, k := range keys {
+			if j := strings.Index(body[start:], ","+k+"="); j >= 0 && start+j < end {
+				end = start + j
+			}
+		}
+		vals[key] = body[start:end]
+		i = end + 1
+	}
+	out := Sprint{Name: vals["name"], State: vals["state"], Goal: vals["goal"]}
+	if vals["goal"] == "<null>" {
+		out.Goal = ""
+	}
+	out.ID, _ = strconv.Atoi(vals["id"])
+	out.BoardID, _ = strconv.Atoi(vals["rapidViewId"])
 	return out
 }

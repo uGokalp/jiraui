@@ -105,7 +105,9 @@ if err := w.Flush(); err != nil {
 }
 {code}
 
-{note}Keep the last finished file on screen while a retry runs, and surface the worker's last line.{note}`
+{note}Keep the last finished file on screen while a retry runs, and surface the worker's last line.{note}
+
+Blocked by PLAT-131 until the retries are fixed.`
 	out[0].Labels = []string{"export", "perf"}
 	out[0].Comments = []Comment{
 		{ID: "1", Author: "Owen Blake", Body: "I can reproduce it with the October ledger. The worker log ends mid-line:\n{noformat}2026-11-04 14:02:11 export: wrote tax lines (118900 rows){noformat}", Created: base.Add(-2 * time.Hour)},

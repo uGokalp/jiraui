@@ -398,12 +398,7 @@ func (a *App) page(c *ui.Context, k *colors) {
 			case r.Match("/project/{pkey}/{key}"):
 				a.issuePage(c, k, r, r.Param("key"))
 			case r.Match("/project/{pkey}"):
-				name := a.names["project:"+r.Param("pkey")]
-				if name == "" {
-					name = r.Param("pkey")
-				}
-				r.Title(name)
-				a.listPage(c, k, r, "Newest in "+r.Param("pkey")+".", "project = "+r.Param("pkey")+" ORDER BY updated DESC", "/project/"+r.Param("pkey"))
+				a.projectPage(c, k, r, r.Param("pkey"))
 			case r.Match("/board/{id}"):
 				a.boardPage(c, k, r)
 			case r.Match("/sprint/{id}/{key}"):

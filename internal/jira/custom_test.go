@@ -69,3 +69,21 @@ func TestParseIssueReadsDetailsAndCustomFields(t *testing.T) {
 		t.Fatalf("extra %+v", iss.Extra)
 	}
 }
+
+func TestLegacySprintKeepsCommasInNames(t *testing.T) {
+	s := legacySprint("com.atlassian.greenhopper.service.sprint.Sprint@1f[id=12,rapidViewId=8,state=ACTIVE,name=Team A, Sprint 3,goal=Ship it, then rest,startDate=2026-11-01T09:00:00.000Z,endDate=<null>]")
+	if s.ID != 12 || s.BoardID != 8 || s.State != "ACTIVE" || s.Name != "Team A, Sprint 3" || s.Goal != "Ship it, then rest" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestMySprintsFromSample(t *testing.T) {
+	c := SampleClient()
+	list, _, _, err := c.MySprints(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "Platform 42" || list[1].Name != "Billing November" || list[0].BoardID != 7 {
+		t.Fatalf("%+v", list)
+	}
+}

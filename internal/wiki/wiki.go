@@ -11,12 +11,75 @@ import (
 
 const maxDepth = 12
 
-type converter struct{ plain bool }
+type converter struct {
+	plain   bool
+	opts    Options
+	inLabel int
+}
+
+// Options change how ToMarkdownWith writes links.
+type Options struct {
+	// IsProject reports whether a project key exists on the site. Issue
+	// keys of those projects become links to /issue/KEY, while look-alikes
+	// such as UTF-8 stay text. Nil links none.
+	IsProject func(key string) bool
+}
 
 // ToMarkdown converts Jira wiki markup to Markdown.
-func ToMarkdown(src string) string {
-	c := converter{}
+func ToMarkdown(src string) string { return ToMarkdownWith(src, Options{}) }
+
+// ToMarkdownWith converts Jira wiki markup to Markdown with options.
+func ToMarkdownWith(src string, o Options) string {
+	c := converter{opts: o}
 	return strings.Join(c.blocks(normalize(src), 0), "\n\n")
+}
+
+// IssuePath is where a linked issue key points.
+func IssuePath(key string) string { return "/issue/" + key }
+
+func (c *converter) linksKey(key string) bool {
+	if c.plain || c.inLabel > 0 || c.opts.IsProject == nil {
+		return false
+	}
+	project, _, _ := strings.Cut(key, "-")
+	return c.opts.IsProject(project)
+}
+
+func (p *scanner) issueKeyAt(i int) int {
+	s := p.s
+	if s[i] < 'A' || s[i] > 'Z' || p.c.opts.IsProject == nil || p.plain() {
+		return 0
+	}
+	if i > 0 {
+		r, _ := utf8.DecodeLastRuneInString(s[:i])
+		if isWord(r) || r == '-' || r == '_' || r == '/' || r == '.' {
+			return 0
+		}
+	}
+	j := i + 1
+	for j < len(s) && (s[j] >= 'A' && s[j] <= 'Z' || isDigit(s[j]) || s[j] == '_') {
+		j++
+	}
+	if j >= len(s) || s[j] != '-' {
+		return 0
+	}
+	k := j + 1
+	for k < len(s) && isDigit(s[k]) {
+		k++
+	}
+	if k == j+1 {
+		return 0
+	}
+	if k < len(s) {
+		r, _ := utf8.DecodeRuneInString(s[k:])
+		if isWord(r) || r == '_' {
+			return 0
+		}
+	}
+	if !p.c.linksKey(s[i:k]) {
+		return 0
+	}
+	return k
 }
 
 // Plain returns the readable text of Jira wiki markup, without any markup,
@@ -732,6 +795,11 @@ func (p *scanner) step(i int) int {
 		p.writeURL(s[i:e])
 		return e
 	}
+	if e := p.issueKeyAt(i); e > 0 {
+		key := s[i:e]
+		p.b.WriteString("[" + key + "](" + IssuePath(key) + ")")
+		return e
+	}
 	for k := range effects {
 		if strings.HasPrefix(s[i:], effects[k].marker) {
 			return p.effect(i, k)
@@ -804,6 +872,12 @@ func escapeText(s string, plain bool) string {
 func (p *scanner) escape(s string) string { return escapeText(s, p.plain()) }
 
 func (p *scanner) sub(s string) string { return p.c.inline(s, p.depth+1) }
+
+func (p *scanner) labelText(s string) string {
+	p.c.inLabel++
+	defer func() { p.c.inLabel-- }()
+	return p.text(s)
+}
 
 func (p *scanner) text(s string) string {
 	return strings.TrimSpace(strings.ReplaceAll(p.sub(s), "\n", " "))
@@ -949,10 +1023,14 @@ func (p *scanner) link(inner string) (string, bool) {
 	case isURL(target):
 		return p.urlLink(label, target), true
 	case isIssueKey(target):
+		text := p.escape(target)
 		if label != "" {
-			return p.text(label), true
+			text = p.labelText(label)
 		}
-		return p.escape(target), true
+		if p.c.linksKey(target) && !p.plain() {
+			return "[" + text + "](" + IssuePath(target) + ")", true
+		}
+		return text, true
 	case hasLabel && label != "":
 		return p.text(label), true
 	}
@@ -962,7 +1040,7 @@ func (p *scanner) link(inner string) (string, bool) {
 func (p *scanner) urlLink(label, target string) string {
 	text := ""
 	if label != "" {
-		text = p.text(label)
+		text = p.labelText(label)
 	}
 	if text == "" {
 		display := target

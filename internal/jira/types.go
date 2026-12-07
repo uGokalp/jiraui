@@ -44,6 +44,16 @@ type Issue struct {
 	Subtasks    []IssueRef  `json:"subtasks,omitempty"`
 	Links       []IssueLink `json:"links,omitempty"`
 	Extra       []Field     `json:"extra,omitempty"`
+	WebLinks    []WebLink   `json:"webLinks,omitempty"`
+}
+
+// WebLink is a link from the issue to a page outside Jira, such as a
+// Confluence page or a pull request.
+type WebLink struct {
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	Relation string `json:"relation,omitempty"`
+	Source   string `json:"source,omitempty"`
 }
 
 // IssueRef is another issue as this one mentions it.

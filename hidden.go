@@ -18,7 +18,7 @@ func (a *App) setHidden(h hiddenItems) {
 	if a.hidden == nil {
 		a.hidden = map[string]hiddenItems{}
 	}
-	if len(h.Projects) == 0 && len(h.Boards) == 0 && len(h.Filters) == 0 {
+	if len(h.Projects) == 0 && len(h.Filters) == 0 && len(h.Follow) == 0 {
 		delete(a.hidden, a.siteID())
 	} else {
 		a.hidden[a.siteID()] = h
@@ -28,7 +28,7 @@ func (a *App) setHidden(h hiddenItems) {
 }
 
 func (a *App) projectHidden(key string) bool { return slices.Contains(a.hiddenNow().Projects, key) }
-func (a *App) boardHidden(id int) bool       { return slices.Contains(a.hiddenNow().Boards, id) }
+func (a *App) boardFollowed(id int) bool     { return slices.Contains(a.hiddenNow().Follow, id) }
 func (a *App) filterHidden(id string) bool   { return slices.Contains(a.hiddenNow().Filters, id) }
 
 func toggled[T comparable](list []T, v T, hide bool) []T {

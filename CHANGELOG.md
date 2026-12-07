@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Issue keys in descriptions and comments are links that open in Kite, as are links to this site's issues. Web links, such as Confluence pages, show under the linked issues.
+- Text on the issue page can be selected and copied. The epic shows its summary, and its menu copies the key or the summary.
+- The side panel's groups fold, and any field can be hidden from its menu or the button beside it. Kite remembers both.
+- Active sprints are the sprints your issues are in, plus the active sprint of each board you follow in Settings, instead of every board's.
+- A project's list has quick filters (assigned to me, reported by me, unassigned, open, in progress, current sprint, bugs, updated this week) and a component picker, remembered per project.
+
 ## 0.2.0
 
 - Check for updates from the download button beside back and forward, the Kite menu, Settings, or ⌘K. Kite installs the update and relaunches.
