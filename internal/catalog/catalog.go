@@ -189,6 +189,14 @@ func (c *Catalog) Len() int {
 	return n
 }
 
+// ItemOf is the index row of an issue.
+func ItemOf(iss jira.Issue) Item {
+	return Item{
+		Key: iss.Key, Summary: iss.Summary, Status: iss.Status, Category: iss.StatusCategory,
+		Project: iss.ProjectKey, Type: iss.Type, Assignee: iss.Assignee, Updated: iss.Updated,
+	}
+}
+
 // Upsert merges issues into the index and saves the ones that changed.
 func (c *Catalog) Upsert(issues []jira.Issue) {
 	if c == nil || len(issues) == 0 {
@@ -200,10 +208,7 @@ func (c *Catalog) Upsert(issues []jira.Issue) {
 		if iss.Key == "" {
 			continue
 		}
-		it := Item{
-			Key: iss.Key, Summary: iss.Summary, Status: iss.Status, Category: iss.StatusCategory,
-			Project: iss.ProjectKey, Type: iss.Type, Assignee: iss.Assignee, Updated: iss.Updated,
-		}
+		it := ItemOf(iss)
 		if idx, ok := c.byKey[iss.Key]; ok {
 			if c.entries[idx].item == it {
 				continue

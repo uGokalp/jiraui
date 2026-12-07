@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `kite`, a command line for scripts and coding agents: issues, searches, sprints, filters and the local cache, as Markdown, JSON, NDJSON or TSV, with only the fields asked for, or written to a file with a short summary. It signs in as the app does. `skills/kite` tells an agent how to use it.
+
 ## 0.4.0
 
 - People show their Jira profile pictures: in lists, on board cards, on the issue page, in comments and on your account row. Each picture downloads once and is kept on this machine for a week. Jira's stock pictures still show initials.

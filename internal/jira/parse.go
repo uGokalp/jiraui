@@ -465,6 +465,28 @@ func parsePage(body []byte) (Page, error) {
 	return page, nil
 }
 
+// parsePageCustom reads a page searched with expand=names, so each issue
+// also gets its custom fields.
+func parsePageCustom(body []byte) (Page, error) {
+	page, err := parsePage(body)
+	if err != nil {
+		return page, err
+	}
+	var custom struct {
+		Names  map[string]string `json:"names"`
+		Issues []struct {
+			Fields map[string]json.RawMessage `json:"fields"`
+		} `json:"issues"`
+	}
+	if json.Unmarshal(body, &custom) != nil || len(custom.Names) == 0 || len(custom.Issues) != len(page.Issues) {
+		return page, nil
+	}
+	for i := range page.Issues {
+		page.Issues[i].applyCustom(custom.Names, custom.Issues[i].Fields)
+	}
+	return page, nil
+}
+
 func parseProjects(body []byte) ([]Project, error) {
 	body = bytes.TrimSpace(body)
 	var list []struct {

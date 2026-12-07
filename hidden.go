@@ -1,13 +1,17 @@
 package main
 
-import "slices"
+import (
+	"slices"
+
+	"kite/internal/site"
+)
 
 // siteID names the site whose sidebar choices apply.
 func (a *App) siteID() string {
 	if a.sample || a.baseURL == "" {
 		return "sample"
 	}
-	return siteFile(a.baseURL)
+	return site.File(a.baseURL)
 }
 
 func (a *App) hiddenNow() hiddenItems {

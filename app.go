@@ -23,6 +23,7 @@ import (
 	"kite/internal/jira"
 	"kite/internal/local"
 	"kite/internal/shelf"
+	"kite/internal/site"
 	"kite/internal/wiki"
 )
 
@@ -361,7 +362,7 @@ func (a *App) issue(key string, force bool) (jira.Issue, shelf.Entry) {
 
 func (a *App) issueCached(key string, force bool) (cachedIssue, shelf.Entry) {
 	key = strings.ToUpper(strings.TrimSpace(key))
-	cacheKey := "issue:" + key
+	cacheKey := site.IssueKey(key)
 	e, ok := a.fastRead(cacheKey, freshIssue, force)
 	if !ok {
 		c := a.client
@@ -845,7 +846,7 @@ func (a *App) invalidate() {
 	s.Invalidate()
 }
 
-func (a *App) useSample() { a.swap(jira.SampleClient(), "cache-sample.db") }
+func (a *App) useSample() { a.swap(jira.SampleClient(), site.SampleFile) }
 
 func (a *App) useSite() {
 	if a.baseURL == "" || a.secret == "" && a.auth == "bearer" {
@@ -858,12 +859,7 @@ func (a *App) useSite() {
 		a.useSample()
 		return
 	}
-	a.swap(client, siteFile(a.baseURL))
-}
-
-func siteFile(base string) string {
-	sum := sha256.Sum256([]byte(strings.TrimRight(base, "/")))
-	return fmt.Sprintf("cache-%x.db", sum[:6])
+	a.swap(client, site.File(a.baseURL))
 }
 
 type settings struct {
@@ -1358,7 +1354,7 @@ func (a *App) connect() {
 			a.me, a.srv = me, srv
 			a.formErr = ""
 			a.drafting = false
-			a.swap(client, siteFile(base))
+			a.swap(client, site.File(base))
 			if a.shelf != nil {
 				a.shelf.SetLanes(a.lanes)
 			}

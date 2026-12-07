@@ -268,7 +268,41 @@ func sampleSearch(q url.Values) ([]byte, int, error) {
 		limit = 50
 	}
 	matched := matchJQL(q.Get("jql"))
-	return marshalPage(matched, start, limit)
+	b, code, err := marshalPage(matched, start, limit)
+	if err != nil || !strings.Contains(q.Get("expand"), "names") {
+		return b, code, err
+	}
+	return withCustomFields(b)
+}
+
+// withCustomFields gives each issue of a page its custom fields and the
+// page their names, as a site does for expand=names.
+func withCustomFields(page []byte) ([]byte, int, error) {
+	var wire map[string]any
+	if err := json.Unmarshal(page, &wire); err != nil {
+		return nil, 0, err
+	}
+	names := map[string]any{}
+	list, _ := wire["issues"].([]any)
+	for i, raw := range list {
+		key, _ := raw.(map[string]any)["key"].(string)
+		b, _, err := sampleIssue(key)
+		if err != nil {
+			return nil, 0, err
+		}
+		var full map[string]any
+		if err := json.Unmarshal(b, &full); err != nil {
+			return nil, 0, err
+		}
+		for id, name := range full["names"].(map[string]any) {
+			names[id] = name
+		}
+		delete(full, "names")
+		list[i] = full
+	}
+	wire["names"] = names
+	out, err := json.Marshal(wire)
+	return out, http.StatusOK, err
 }
 
 func sampleSprintIssues(id, start, limit int) ([]byte, int, error) {

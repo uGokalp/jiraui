@@ -239,6 +239,44 @@ func (c *Client) Search(ctx context.Context, jql string, start, limit int, etag 
 	return page, res.etag, false, err
 }
 
+// SearchFields runs a search that asks for the given fields. A list with
+// "*navigable" or "*all" also reads the custom fields by name: story
+// points, epic, sprint and the rest. An empty list is Search's fields.
+func (c *Client) SearchFields(ctx context.Context, jql string, start, limit int, fieldList string) (Page, error) {
+	q := url.Values{}
+	q.Set("jql", jql)
+	q.Set("startAt", strconv.Itoa(start))
+	q.Set("maxResults", strconv.Itoa(limit))
+	if fieldList == "" {
+		fieldList = fields
+	}
+	q.Set("fields", fieldList)
+	if strings.Contains(fieldList, "*") {
+		q.Set("expand", "names")
+	}
+	res, err := c.get(ctx, apiRoot+"/search", q, "")
+	if err != nil {
+		return Page{}, err
+	}
+	return parsePageCustom(res.body)
+}
+
+// Filter returns one saved filter, which need not be a favourite.
+func (c *Client) Filter(ctx context.Context, id string) (Filter, error) {
+	if id == "" || strings.ContainsAny(id, "/\\?#") {
+		return Filter{}, ErrNotFound
+	}
+	res, err := c.get(ctx, apiRoot+"/filter/"+url.PathEscape(id), nil, "")
+	if err != nil {
+		return Filter{}, err
+	}
+	list, err := parseFilters(append(append([]byte{'['}, res.body...), ']'))
+	if err != nil || len(list) == 0 {
+		return Filter{}, ErrNotFound
+	}
+	return list[0], nil
+}
+
 func (c *Client) Issue(ctx context.Context, key, etag string) (Issue, string, bool, error) {
 	if key == "" || key == "." || key == ".." || strings.ContainsAny(key, "/\\?#") {
 		return Issue{}, "", false, ErrNotFound

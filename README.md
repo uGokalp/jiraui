@@ -73,6 +73,27 @@ Data lives in the app's user directory (`~/Library/Application Support/Kite` on 
 
 `Simulate a Slow Site` in the command palette waits 800ms on the sample, so you can watch a refresh land on top of the page you already see.
 
+## Command line
+
+`kite` reads the same site from a terminal, for scripts and coding agents. It uses the app's sign-in and cache, and prints only the fields you ask for.
+
+```sh
+go install ./cmd/kite
+
+kite mine
+kite issue PLAT-128 --comments 3
+kite search 'project = PLAT AND sprint in openSprints()' --fields key,status,assignee,storyPoints
+kite sprint 42 --all -o sprint.jsonl     # writes the file, prints {path, count, total, preview}
+kite local ledger                        # issues already on this machine, no network
+kite schema                              # commands, flags and fields as JSON
+```
+
+Issues print as Markdown, lists as TSV; `-f json` or `-f ndjson` for either. `--max-age 10m` answers an issue from the cache when it is that fresh, and `--offline` never asks the site. Errors are one JSON line on stderr, with exit codes 2 (usage), 3 (not found), 4 (not signed in) and 5 (network).
+
+kite reads the installed Kite's sign-in, or Kite Dev's when only that exists (`KITE_APP=dev` to choose). On macOS the keychain asks once whether kite may read the token. `KITE_SITE` and `KITE_TOKEN` sign in without the app. `--sample` uses the sample site.
+
+For agents, `skills/kite/SKILL.md` says when to use which command and how to keep output small. Link it into an agent's skills, for Claude Code `ln -s "$PWD/skills/kite" ~/.claude/skills/kite`.
+
 ## Extend it
 
 The client (`internal/jira`) is the only package that knows URLs. The shelf (`internal/shelf`) stores bytes. A new screen is:
