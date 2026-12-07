@@ -36,6 +36,8 @@ type Conn struct {
 	User    string `json:"user,omitempty"`
 	CAFile  string `json:"caFile,omitempty"`
 	Sample  bool   `json:"sample,omitempty"`
+	// CLIWrites lets the kite command change issues.
+	CLIWrites bool `json:"cliWrites,omitempty"`
 }
 
 // File is the cache database of a site, inside the data directory.

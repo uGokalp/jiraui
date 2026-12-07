@@ -35,6 +35,9 @@ type options struct {
 	help     bool
 	timeout  time.Duration
 	board    int
+	sets     []string
+	dryRun   bool
+	wiki     bool
 	project  string
 	state    string
 	mine     bool
@@ -96,6 +99,12 @@ var flagSpecs = []flagSpec{
 		func(o *options, v string) error { o.state = v; return nil }},
 	{"mine", "", "bool", "Only issues assigned to me, for `kite sprint`.",
 		func(o *options, v string) error { o.mine = true; return nil }},
+	{"set", "s", "field=value", "A change for edit or transition; repeat it. field=value replaces, field+=value adds to a list, field-=value removes. value @file or @- reads a file or stdin.",
+		func(o *options, v string) error { o.sets = append(o.sets, v); return nil }},
+	{"dry-run", "", "bool", "Print the requests a change would send, and send nothing. Works with writes turned off.",
+		func(o *options, v string) error { o.dryRun = true; return nil }},
+	{"wiki", "", "bool", "The text of a comment or description is Jira wiki markup already, not Markdown.",
+		func(o *options, v string) error { o.wiki = true; return nil }},
 	{"timeout", "", "duration", "Give up after this long (default 2m).",
 		func(o *options, v string) (err error) {
 			o.timeout, err = time.ParseDuration(v)
@@ -195,6 +204,10 @@ func classify(err error) *cliError {
 	switch {
 	case errors.Is(err, jira.ErrUnauthorized):
 		return &cliError{Code: "unauthorized", Msg: err.Error(), Hint: "sign in again in Kite Settings, or set KITE_TOKEN", exit: 4}
+	case errors.Is(err, jira.ErrRejected):
+		return &cliError{Code: "rejected", Msg: err.Error(), Hint: "Jira refused the change; the message names the field", exit: 6}
+	case errors.Is(err, jira.ErrForbidden):
+		return &cliError{Code: "forbidden", Msg: err.Error(), Hint: "this user may not see or change it", exit: 4}
 	case errors.Is(err, jira.ErrNotFound):
 		return &cliError{Code: "not_found", Msg: err.Error(), exit: 3}
 	case errors.Is(err, jira.HTMLError):
@@ -206,13 +219,13 @@ func classify(err error) *cliError {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, pos, err := parseArgs(args)
 	if err == nil {
-		err = dispatch(o, pos, stdout, stderr)
+		err = dispatch(o, pos, stdin, stdout, stderr)
 	}
 	if err == nil {
 		return 0
@@ -223,7 +236,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return ce.exit
 }
 
-func dispatch(o options, pos []string, stdout, stderr io.Writer) error {
+func dispatch(o options, pos []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(pos) == 0 || pos[0] == "help" {
 		if len(pos) > 1 {
 			return commandHelp(stdout, pos[1])
@@ -244,7 +257,7 @@ func dispatch(o options, pos []string, stdout, stderr io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	e := &env{o: o, stdout: stdout, stderr: stderr}
+	e := &env{o: o, stdin: stdin, stdout: stdout, stderr: stderr}
 	defer e.close()
 	return cmd.run(ctx, e, args)
 }
@@ -270,7 +283,9 @@ Commands:
 	}
 	fmt.Fprint(w, `
 Data goes to stdout; errors go to stderr as JSON {"error","message","hint"}.
-Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 unauthorized, 5 network or offline_miss.
+Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 unauthorized, 5 network or offline_miss,
+6 a change refused (writes_off, rejected, invalid_transition).
+Changes need KITE_WRITE=1 or Kite → Settings → Let kite change issues; --dry-run shows them without either.
 Sign-in: the Kite app's (Settings), or KITE_SITE with KITE_TOKEN (KITE_AUTH=basic with KITE_USER for a password).
 Run `+"`kite schema`"+` for commands, flags and fields as JSON.
 `)

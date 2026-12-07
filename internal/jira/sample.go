@@ -63,12 +63,22 @@ func (s *SampleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, req.Context().Err()
 		}
 	}
-	body, code, err := sampleRoute(req.URL)
+	var body []byte
+	var code int
+	var err error
+	if req.Method == http.MethodGet {
+		body, code, err = sampleRoute(req.URL)
+	} else {
+		body, code, err = sampleWrite(req)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if code == http.StatusNotFound {
 		return textResponse(req, code, []byte(`{"errorMessages":["not found"]}`), ""), nil
+	}
+	if req.Method != http.MethodGet {
+		return textResponse(req, code, body, ""), nil
 	}
 	etag := etagOf(body)
 	if req.Header.Get("If-None-Match") == etag {
@@ -150,6 +160,8 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 		return sampleMySprints()
 	case path == "/rest/api/2/search":
 		return sampleSearch(q)
+	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/transitions"):
+		return sampleTransitionsBody(strings.TrimSuffix(strings.TrimPrefix(path, "/rest/api/2/issue/"), "/transitions"))
 	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/remotelink"):
 		key := strings.TrimSuffix(strings.TrimPrefix(path, "/rest/api/2/issue/"), "/remotelink")
 		var links []map[string]any

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- kite changes issues: `kite comment`, `kite transition`, `kite assign` and `kite edit --set field=value`. Comments and descriptions are written in Markdown. Each change prints the issue as it is now, and `--dry-run` prints the request without sending it. Changes are off until you turn on Settings → Let kite change issues.
+- The kite skill for coding agents ships with the app. Install Command Line Tool… installs it for Claude Code, Codex and other agents, `kite skill` prints it, and Kite keeps installed copies up to date.
+
 ## 0.5.0
 
 - `kite`, a command line for scripts and coding agents, ships inside the app. Kite → Install Command Line Tool… (or ⌘K) puts it on your PATH. It reads issues, searches, sprints, filters and the issues already on this machine, as Markdown, JSON, NDJSON or TSV, with only the fields asked for, or writes them to a file and prints a short summary. It signs in as the app does; macOS asks once whether it may read the token.

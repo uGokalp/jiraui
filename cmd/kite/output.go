@@ -301,9 +301,9 @@ func (e *env) emitList(issues []jira.Issue, total int, fs []field, meta object) 
 }
 
 // emitIssues prints whole issues, Markdown by default.
-func (e *env) emitIssues(issues []jira.Issue, fs []field) error {
+func (e *env) emitIssues(issues []jira.Issue, fs []field, def string) error {
 	r := e.renderer()
-	format := e.format("md")
+	format := e.format(def)
 	var b bytes.Buffer
 	switch format {
 	case "json":

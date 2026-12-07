@@ -75,7 +75,7 @@ Data lives in the app's user directory (`~/Library/Application Support/Kite` on 
 
 ## Command line
 
-`kite` reads the same site from a terminal, for scripts and coding agents. It uses the app's sign-in and cache, and prints only the fields you ask for.
+`kite` reads and changes the same site from a terminal, for scripts and coding agents. It uses the app's sign-in and cache, and prints only the fields you ask for.
 
 Kite → Install Command Line Tool… (or ⌘K) links the copy inside the app into `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`. From the source, `go install ./cmd/kite`.
 
@@ -86,13 +86,20 @@ kite search 'project = PLAT AND sprint in openSprints()' --fields key,status,ass
 kite sprint 42 --all -o sprint.jsonl     # writes the file, prints {path, count, total, preview}
 kite local ledger                        # issues already on this machine, no network
 kite schema                              # commands, flags and fields as JSON
+
+kite comment PLAT-128 'Fixed in **worker.go**'          # Markdown, sent as wiki markup
+kite transition PLAT-128 'In Review'                    # by move or status name; no name lists the moves
+kite assign PLAT-128 me
+kite edit PLAT-128 --set labels+=perf --set storyPoints=3 --dry-run
 ```
 
-Issues print as Markdown, lists as TSV; `-f json` or `-f ndjson` for either. `--max-age 10m` answers an issue from the cache when it is that fresh, and `--offline` never asks the site. Errors are one JSON line on stderr, with exit codes 2 (usage), 3 (not found), 4 (not signed in) and 5 (network).
+Issues print as Markdown, lists as TSV; `-f json` or `-f ndjson` for either. `--max-age 10m` answers an issue from the cache when it is that fresh, and `--offline` never asks the site. Errors are one JSON line on stderr, with exit codes 2 (usage), 3 (not found), 4 (not signed in), 5 (network) and 6 (a change refused).
+
+Changes are off until you turn on Settings → Let kite change issues, or set `KITE_WRITE=1` (`KITE_WRITE=0` turns them off whatever the setting says). The sample site always takes them. `--dry-run` prints the requests a change would send, and sends nothing.
 
 kite reads the installed Kite's sign-in, or Kite Dev's when only that exists (`KITE_APP=dev` to choose). On macOS the keychain asks once whether kite may read the token. `KITE_SITE` and `KITE_TOKEN` sign in without the app. `--sample` uses the sample site.
 
-For agents, `skills/kite/SKILL.md` says when to use which command and how to keep output small. Link it into an agent's skills, for Claude Code `ln -s "$PWD/skills/kite" ~/.claude/skills/kite`.
+kite carries a skill for coding agents that says when to use which command and how to keep output small. `kite skill` prints it; `kite skill install` writes it to `~/.claude/skills/kite`, and to `~/.codex/skills` and `~/.agents/skills` when those exist. Install Command Line Tool… installs it too, and Kite refreshes installed copies at launch, so they match the kite it ships. The text is `internal/skill/SKILL.md`.
 
 ## Extend it
 

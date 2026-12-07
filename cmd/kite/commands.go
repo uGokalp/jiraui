@@ -11,6 +11,7 @@ import (
 
 	"kite/internal/catalog"
 	"kite/internal/jira"
+	"kite/internal/skill"
 )
 
 type command struct {
@@ -59,6 +60,21 @@ func init() {
 		{name: "projects", maxArgs: 0, run: runProjects,
 			doc:   "Projects I can see.",
 			flags: []string{"format", "out"}},
+		{name: "comment", args: "KEY [TEXT|-]", minArgs: 1, maxArgs: -1, run: runComment,
+			doc:   "Add a comment, written in Markdown. With - or no text it reads stdin.",
+			more:  "Changes need KITE_WRITE=1 or Kite → Settings → Let kite change issues. Prints the issue with the new comment as JSON.",
+			flags: []string{"wiki", "dry-run", "fields", "format"}},
+		{name: "transition", args: "KEY [MOVE]", minArgs: 1, maxArgs: -1, run: runTransition,
+			doc:   "Move an issue by the move's name, the status it leads to, or its id. Without MOVE, list the moves allowed now.",
+			more:  "Fields the move asks for go in --set, such as --set resolution=Done. Prints the issue as JSON.",
+			flags: []string{"set", "dry-run", "fields", "format"}},
+		{name: "assign", args: "KEY USER|me|none", minArgs: 2, maxArgs: 2, run: runAssign,
+			doc:   "Assign an issue to a user name (assigneeLogin), to me, or to nobody.",
+			flags: []string{"dry-run", "fields", "format"}},
+		{name: "edit", args: "KEY", minArgs: 1, maxArgs: 1, run: runEdit,
+			doc:   "Change fields with --set: summary, description, environment, priority, due, labels, components, fixVersions, versions, storyPoints, epic, assignee, or any field by its name or customfield id.",
+			more:  "labels=a,b replaces the list, labels+=a adds, labels-=a removes. Descriptions are Markdown unless --wiki. A value that reads as JSON is sent as JSON. Prints the issue's changed fields as JSON.",
+			flags: []string{"set", "wiki", "dry-run", "fields", "format"}},
 		{name: "local", args: "[QUERY]", maxArgs: -1, run: runLocal,
 			doc:   "Search issues already on this machine, by key, summary or assignee. Never uses the network.",
 			more:  "An empty query lists the most recently updated. Rows come from every page the app or kite has loaded.",
@@ -66,6 +82,9 @@ func init() {
 		{name: "me", maxArgs: 0, run: runMe,
 			doc:   "Who kite is signed in as, and on which site.",
 			flags: []string{"format"}},
+		{name: "skill", args: "[install]", maxArgs: 1, run: runSkill,
+			doc:  "Print the agent skill for kite. install writes it to ~/.claude/skills, and to ~/.codex/skills and ~/.agents/skills when those agents are here.",
+			more: "The Kite app refreshes installed copies when it updates, so they match this kite."},
 		{name: "schema", maxArgs: 0, run: runSchema,
 			doc: "Commands, flags, fields and exit codes as JSON, for agents."},
 	}
@@ -120,7 +139,7 @@ func runIssue(ctx context.Context, e *env, keys []string) error {
 	if len(ok) == 0 {
 		return firstErr
 	}
-	if err := e.emitIssues(ok, fs); err != nil {
+	if err := e.emitIssues(ok, fs, "md"); err != nil {
 		return err
 	}
 	if firstErr != nil {
@@ -325,6 +344,20 @@ func runMe(ctx context.Context, e *env, _ []string) error {
 	return err
 }
 
+func runSkill(_ context.Context, e *env, args []string) error {
+	if len(args) == 0 {
+		_, err := e.stdout.Write(skill.Text)
+		return err
+	}
+	if args[0] != "install" {
+		return usage("usage: kite skill [install]")
+	}
+	written, err := skill.Install(skill.Roots())
+	b, _ := json.Marshal(map[string]any{"installed": written})
+	fmt.Fprintf(e.stdout, "%s\n", b)
+	return err
+}
+
 func runSchema(_ context.Context, e *env, _ []string) error {
 	type flagOut struct {
 		Name  string `json:"name"`
@@ -368,11 +401,12 @@ func runSchema(_ context.Context, e *env, _ []string) error {
 		"ndjson": "One JSON object per issue or row per line.",
 		"tsv":    "Header row, then one row per issue; the default for lists. Tabs, newlines and backslashes in values are escaped as \\t, \\n and \\\\; list values are joined with \"; \".",
 	}
-	out.Exit = map[string]string{"0": "ok", "1": "error or partial", "2": "usage", "3": "not_found", "4": "unauthorized, not_signed_in or keychain", "5": "network, proxy or offline_miss"}
+	out.Exit = map[string]string{"0": "ok", "1": "error or partial", "2": "usage", "3": "not_found", "4": "unauthorized, forbidden, not_signed_in or keychain", "5": "network, proxy or offline_miss", "6": "writes_off, rejected or invalid_transition: a change was refused"}
 	out.Env = map[string]string{
 		"KITE_SITE": "Site address; overrides the app's sign-in", "KITE_TOKEN": "Personal access token, or password with KITE_AUTH=basic",
 		"KITE_AUTH": "bearer (default) or basic", "KITE_USER": "User name for basic", "KITE_CA": "PEM file of a company certificate",
 		"KITE_APP": "release or dev: which Kite app's sign-in and cache to use", "KITE_DIR": "Data directory, in place of the app's",
+		"KITE_WRITE": "1 lets kite change issues, 0 forbids it even when Kite's Settings allow it",
 	}
 	enc := json.NewEncoder(e.stdout)
 	enc.SetEscapeHTML(false)

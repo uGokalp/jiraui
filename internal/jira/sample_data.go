@@ -14,19 +14,59 @@ type seed struct {
 
 var (
 	sampleSeedsOnce sync.Once
+	sampleMu        sync.RWMutex
 	cachedSeeds     []seed
 	cachedSeedByKey map[string]seed
 )
 
 func sampleSeeds() []seed {
 	sampleSeedsOnce.Do(initSampleSeeds)
+	sampleMu.RLock()
+	defer sampleMu.RUnlock()
 	return cachedSeeds
 }
 
 func sampleSeedByKey(key string) (seed, bool) {
 	sampleSeedsOnce.Do(initSampleSeeds)
+	sampleMu.RLock()
+	defer sampleMu.RUnlock()
 	s, ok := cachedSeedByKey[strings.ToUpper(key)]
 	return s, ok
+}
+
+// editSeed changes one sample issue. Readers keep the copy they hold, so
+// fn must give the issue new slices rather than change the old ones.
+func editSeed(key string, fn func(*seed) error) (bool, error) {
+	sampleSeedsOnce.Do(initSampleSeeds)
+	sampleMu.Lock()
+	defer sampleMu.Unlock()
+	key = strings.ToUpper(key)
+	for i, s := range cachedSeeds {
+		if strings.ToUpper(s.Key) != key {
+			continue
+		}
+		if err := fn(&s); err != nil {
+			return true, err
+		}
+		s.Updated = time.Now().UTC().Truncate(time.Second)
+		seeds := append([]seed(nil), cachedSeeds...)
+		seeds[i] = s
+		byKey := make(map[string]seed, len(seeds))
+		for _, t := range seeds {
+			byKey[strings.ToUpper(t.Key)] = t
+		}
+		cachedSeeds, cachedSeedByKey = seeds, byKey
+		return true, nil
+	}
+	return false, nil
+}
+
+// ResetSample undoes every change made to the sample site.
+func ResetSample() {
+	sampleSeedsOnce.Do(initSampleSeeds)
+	sampleMu.Lock()
+	defer sampleMu.Unlock()
+	initSampleSeeds()
 }
 
 func initSampleSeeds() {

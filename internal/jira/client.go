@@ -28,6 +28,13 @@ const (
 // ErrUnauthorized means the site rejected the sign-in.
 var ErrUnauthorized = errors.New("jira: not signed in")
 
+// ErrForbidden means the user may not see or change this.
+var ErrForbidden = errors.New("jira: forbidden")
+
+// ErrRejected means the site refused a change, such as a missing required
+// field or a status the workflow does not allow.
+var ErrRejected = errors.New("jira: rejected")
+
 // ErrNotFound means the issue or page does not exist.
 var ErrNotFound = errors.New("jira: not found")
 
@@ -42,6 +49,10 @@ type Client struct {
 	Secret   string
 	HTTP     *http.Client
 	SampleRT *SampleTransport
+
+	// DryRun records writes in Planned instead of sending them.
+	DryRun  bool
+	Planned []Request
 
 	sprintMu    sync.Mutex
 	sprintField string
@@ -143,12 +154,45 @@ type fetched struct {
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, etag string) (fetched, error) {
+	return c.do(ctx, http.MethodGet, path, q, nil, etag)
+}
+
+// Request is a write, as DryRun records it.
+type Request struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+	Body   any    `json:"body,omitempty"`
+}
+
+// send makes a change. Under DryRun it records the request and answers
+// as if the site had accepted it.
+func (c *Client) send(ctx context.Context, method, path string, body any) (fetched, error) {
+	if c.DryRun {
+		c.Planned = append(c.Planned, Request{Method: method, URL: c.endpoint(path, nil), Body: body})
+		return fetched{code: http.StatusNoContent}, nil
+	}
+	return c.do(ctx, method, path, nil, body, "")
+}
+
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, payload any, etag string) (fetched, error) {
 	raw := c.endpoint(path, q)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	var reqBody io.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return fetched{}, err
+		}
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, raw, reqBody)
 	if err != nil {
 		return fetched{}, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Atlassian-Token", "no-check")
+	}
 	req.Header.Set("User-Agent", "Kite/0.1")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
@@ -182,7 +226,10 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, etag string
 		return out, fmt.Errorf("%w (%s)", ErrUnauthorized, snippet(body))
 	}
 	if resp.StatusCode == http.StatusForbidden {
-		return out, fmt.Errorf("jira: forbidden: %s", snippet(body))
+		return out, fmt.Errorf("%w: %s", ErrForbidden, snippet(body))
+	}
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusUnprocessableEntity {
+		return out, fmt.Errorf("%w: %s", ErrRejected, snippet(body))
 	}
 	if readErr != nil {
 		return out, readErr

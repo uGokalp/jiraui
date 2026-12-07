@@ -77,6 +77,7 @@ func (a *App) settingsPage(c *ui.Context, k *colors) {
 			}
 			ui.Box(c).Height(1).Background(k.line).Margin(12, 0)
 			a.sidebarChoices(c, k)
+			a.commandLineSection(c, k)
 			a.updatesSection(c, k)
 		})
 	})
@@ -194,6 +195,19 @@ func (a *App) choiceGroup(c *ui.Context, k *colors, title string, items []sideCh
 		})
 	})
 	return changed
+}
+
+func (a *App) commandLineSection(c *ui.Context, k *colors) {
+	ui.Box(c).Height(1).Background(k.line).Margin(12, 0)
+	ui.Text(c, "Command line").FontSize(12).FontWeight(650).TextColor(k.textMuted)
+	ui.Text(c, "kite reads this site from a terminal, for scripts and coding agents, with this sign-in.").FontSize(13).TextColor(k.text)
+	if ui.Checkbox(c.Key("cli-writes"), &a.cliWrites, "Let kite change issues: comment, move, assign and edit").Changed() {
+		a.save()
+	}
+	ui.Text(c, "Off, kite only reads. An agent can still show the change it would make with --dry-run.").FontSize(12).TextColor(k.textFaint)
+	if ui.Button(c, "Install Command Line Tool").Clicked() {
+		cmdInstallCLI.Run(a)
+	}
 }
 
 func (a *App) updatesSection(c *ui.Context, k *colors) {

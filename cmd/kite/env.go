@@ -18,6 +18,7 @@ import (
 
 type env struct {
 	o      options
+	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
 
@@ -27,6 +28,7 @@ type env struct {
 	dbErr  error
 	dir    string
 	site   bool
+	conn   site.Conn
 }
 
 func (e *env) close() {
@@ -129,6 +131,7 @@ func (e *env) open() error {
 		file = site.File(conn.BaseURL)
 	}
 	e.site = file != ""
+	e.conn = conn
 	if file != "" {
 		if _, err := os.Stat(dir); err == nil {
 			e.db, e.dbErr = local.Open(context.Background(), filepath.Join(dir, file))

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+
+	"kite/internal/skill"
 )
 
 var cmdInstallCLI = command{Title: "Install Command Line Tool…", Run: func(a *App) { a.installCLI() }}
@@ -33,6 +35,9 @@ func (a *App) installCLI() {
 		return
 	}
 	detail := "Linked " + dest + ". Run kite help, or kite schema for agents."
+	if written, err := skill.Install(skill.Roots()); err == nil && len(written) > 0 {
+		detail += "\n\nThe kite skill for coding agents is in " + strings.Join(written, ", ") + "."
+	}
 	if !onPath(filepath.Dir(dest)) {
 		detail += "\n\n" + filepath.Dir(dest) + " is not on your PATH yet. Add it in your shell profile."
 	}

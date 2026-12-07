@@ -12,7 +12,7 @@ import (
 func kite(t *testing.T, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := run(args, &out, &errb)
+	code := run(args, strings.NewReader(""), &out, &errb)
 	return out.String(), errb.String(), code
 }
 

@@ -138,6 +138,7 @@ type App struct {
 	sideHidden                  bool
 	focusContent                bool
 	updatesOn                   bool
+	cliWrites                   bool
 	hidden                      map[string]hiddenItems
 	hiddenRev                   uint64
 	sideQuery                   string
@@ -881,6 +882,7 @@ type settings struct {
 	Folded         []string                 `json:"folded,omitempty"`
 	HiddenFields   []string                 `json:"hiddenFields,omitempty"`
 	ProjectFilters map[string]projectFilter `json:"projectFilters,omitempty"`
+	CLIWrites      bool                     `json:"cliWrites,omitempty"`
 }
 
 // hiddenItems are what one site keeps out of the sidebar.
@@ -918,6 +920,7 @@ func (a *App) load() {
 	a.recent = s.Recent
 	a.hidden = s.Hidden
 	a.folded, a.hiddenFields, a.projectFilters = s.Folded, s.HiddenFields, s.ProjectFilters
+	a.cliWrites = s.CLIWrites
 	a.secret = strings.TrimSpace(a.loadSecret())
 	applyAppearance(a.appearance)
 	if s.Sample || a.baseURL == "" {
@@ -954,6 +957,7 @@ func (a *App) marshalSettings() []byte {
 		Appearance: a.appearance, Lanes: a.lanes, Sidebar: a.sideW, SideHidden: a.sideHidden,
 		Sample: a.sample, Slow: a.slow, Active: a.active, Recent: a.recent,
 		Hidden: a.hidden, Folded: a.folded, HiddenFields: a.hiddenFields, ProjectFilters: a.projectFilters,
+		CLIWrites: a.cliWrites,
 	}
 	s.Tabs = make([]string, len(a.tabs))
 	for i, t := range a.tabs {
