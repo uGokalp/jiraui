@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-- `kite`, a command line for scripts and coding agents: issues, searches, sprints, filters and the local cache, as Markdown, JSON, NDJSON or TSV, with only the fields asked for, or written to a file with a short summary. It signs in as the app does. `skills/kite` tells an agent how to use it.
+- `kite`, a command line for scripts and coding agents, ships inside the app. Kite → Install Command Line Tool… (or ⌘K) puts it on your PATH. It reads issues, searches, sprints, filters and the issues already on this machine, as Markdown, JSON, NDJSON or TSV, with only the fields asked for, or writes them to a file and prints a short summary. It signs in as the app does; macOS asks once whether it may read the token.
+- `skills/kite` in the repository tells a coding agent how to use it.
 
 ## 0.4.0
 

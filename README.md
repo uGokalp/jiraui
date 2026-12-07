@@ -77,9 +77,9 @@ Data lives in the app's user directory (`~/Library/Application Support/Kite` on 
 
 `kite` reads the same site from a terminal, for scripts and coding agents. It uses the app's sign-in and cache, and prints only the fields you ask for.
 
-```sh
-go install ./cmd/kite
+Kite → Install Command Line Tool… (or ⌘K) links the copy inside the app into `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`. From the source, `go install ./cmd/kite`.
 
+```sh
 kite mine
 kite issue PLAT-128 --comments 3
 kite search 'project = PLAT AND sprint in openSprints()' --fields key,status,assignee,storyPoints

@@ -65,7 +65,7 @@ var (
 var paletteCommands = []*command{
 	&cmdNewTab, &cmdCloseTab, &cmdRefresh, &cmdBack, &cmdForward, &cmdSearch,
 	&cmdSidebar, &cmdSettings, &cmdWork, &cmdSlow, &cmdLight, &cmdDark, &cmdSystem,
-	&cmdNext, &cmdPrev, &cmdUpdates,
+	&cmdNext, &cmdPrev, &cmdUpdates, &cmdInstallCLI,
 }
 
 func init() {
@@ -97,7 +97,7 @@ func (a *App) menu() *mygo.Menu {
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "Kite", Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout}, item(&cmdUpdates), mygo.Separator(),
+			{Role: mygo.RoleAbout}, item(&cmdUpdates), item(&cmdInstallCLI), mygo.Separator(),
 			item(&cmdSettings), mygo.Separator(),
 			{Role: mygo.RoleServices}, mygo.Separator(),
 			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(),

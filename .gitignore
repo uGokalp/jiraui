@@ -4,3 +4,4 @@
 *.db
 /.agents/
 /prototype/
+/resources/darwin-arm64/
