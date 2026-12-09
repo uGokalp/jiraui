@@ -47,6 +47,10 @@ type Issue struct {
 	Links       []IssueLink `json:"links,omitempty"`
 	Extra       []Field     `json:"extra,omitempty"`
 	WebLinks    []WebLink   `json:"webLinks,omitempty"`
+
+	// Absent names the custom fields kite reads, such as storyPoints, that
+	// the site does not have for this issue, as opposed to having empty.
+	Absent []string `json:"absent,omitempty"`
 }
 
 // WebLink is a link from the issue to a page outside Jira, such as a

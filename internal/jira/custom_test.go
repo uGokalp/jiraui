@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -85,5 +86,13 @@ func TestMySprintsFromSample(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].Name != "Platform 42" || list[1].Name != "Billing November" || list[0].BoardID != 7 {
 		t.Fatalf("%+v", list)
+	}
+}
+
+func TestAbsentNamesFieldsTheSiteLacks(t *testing.T) {
+	var iss Issue
+	iss.applyCustom(map[string]string{"customfield_1": "Sprint", "customfield_2": "Story point estimate"}, nil)
+	if fmt.Sprint(iss.Absent) != "[epic epicName]" {
+		t.Fatalf("absent = %v", iss.Absent)
 	}
 }

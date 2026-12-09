@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- JSON says what a missing field means without spending tokens on it. A list says once that a field left out of an issue is unset on it. A single issue or a change result lists the fields you named that are empty, under `unset`. `notOnSite` names fields the site does not have at all, such as story points on a site without them.
+
 ## 0.7.0
 
 - kite changes only report failure when nothing changed. After each change it reads the issue back, so a change whose answer was lost on a slow site or proxy is reported as done. When the issue can't be read back either, kite exits 7 (`unknown_outcome`) and says to check the issue before retrying.

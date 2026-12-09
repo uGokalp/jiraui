@@ -151,7 +151,11 @@ func (e *env) report(r result, iss *jira.Issue, fields string) error {
 		if err != nil {
 			return err
 		}
-		r.Issue = issueObject(e.renderer(), iss, fs)
+		rd := e.renderer()
+		for _, f := range fs {
+			rd.named[f.name] = true
+		}
+		r.Issue = issueObject(rd, iss, fs)
 	}
 	enc := json.NewEncoder(e.stdout)
 	enc.SetEscapeHTML(false)

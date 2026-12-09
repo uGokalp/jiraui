@@ -354,3 +354,19 @@ func TestParseSet(t *testing.T) {
 		t.Error("=x should fail")
 	}
 }
+
+func TestMissingFieldsAreExplained(t *testing.T) {
+	sampleWrites(t)
+	_, iss := write(t, "edit", "PLAT-128", "--set", "storyPoints=", "--sample")
+	if _, ok := iss["storyPoints"]; ok || fmt.Sprint(iss["unset"]) != "[storyPoints]" {
+		t.Fatalf("cleared story points: %v", iss)
+	}
+	out, _, _ := kiteIn(t, "", "issue", "PLAT-128", "-f", "json", "--fields", "key,storyPoints,environment,summary", "--sample")
+	if v := decode(t, out); fmt.Sprint(v["unset"]) != "[storyPoints environment]" {
+		t.Fatalf("one issue: %s", out)
+	}
+	out, _, _ = kiteIn(t, "", "search", "project = PLAT", "-f", "json", "-n", "3", "--fields", "key,storyPoints", "--sample")
+	if strings.Count(out, "unset") != 1 || !strings.Contains(out, `"note":"a field left out of an issue is unset on it"`) || strings.Contains(out, "null") {
+		t.Fatalf("a list says it once: %s", out)
+	}
+}

@@ -405,7 +405,7 @@ func runSchema(_ context.Context, e *env, _ []string) error {
 	out.Defaults = map[string]string{"issue": issueDefault, "lists": listDefault}
 	out.Formats = map[string]string{
 		"md":     "Markdown; the default for issue. Lists print as a table.",
-		"json":   "One document. Lists are {total, count, jql, issues}; empty fields are left out.",
+		"json":   "One document. Lists are {total, count, jql, issues}. Empty fields are left out: a list says so once in note, an issue printed alone lists the fields you named that it lacks in unset; notOnSite names fields the site does not have.",
 		"ndjson": "One JSON object per issue or row per line.",
 		"tsv":    "Header row, then one row per issue; the default for lists. Tabs, newlines and backslashes in values are escaped as \\t, \\n and \\\\; list values are joined with \"; \".",
 	}

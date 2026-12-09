@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ import (
 type renderer struct {
 	o    options
 	base string
+	// named are the fields asked for by name. An issue printed alone lists
+	// those it leaves out, so a missing key is never a guess.
+	named map[string]bool
+	// inList leaves that to the list, which says it once.
+	inList bool
 }
 
 func (r *renderer) url(key string) string {
@@ -153,7 +159,13 @@ func mdCell(v any) string {
 	return strings.NewReplacer("|", `\|`, "\n", " ", "\r", "").Replace(s)
 }
 
-func (e *env) renderer() *renderer { return &renderer{o: e.o, base: e.baseURL()} }
+func (e *env) renderer() *renderer {
+	r := &renderer{o: e.o, base: e.baseURL(), named: map[string]bool{}}
+	for _, n := range strings.Split(e.o.fields, ",") {
+		r.named[strings.TrimPrefix(strings.TrimSpace(n), "+")] = true
+	}
+	return r
+}
 
 // format is --format, or the --out file's extension, or the command's default.
 func (e *env) format(def string) string {
@@ -218,7 +230,57 @@ func issueObject(r *renderer, iss *jira.Issue, fs []field) object {
 			o = append(o, kv{f.name, jsonValue(v)})
 		}
 	}
+	if r.inList {
+		return o
+	}
+	var unset, absent []string
+	for _, f := range fs {
+		if !r.named[f.name] || f.name == "key" || !isEmpty(f.get(r, iss)) {
+			continue
+		}
+		if slices.Contains(iss.Absent, f.name) {
+			absent = append(absent, f.name)
+		} else {
+			unset = append(unset, f.name)
+		}
+	}
+	if len(unset) > 0 {
+		o = append(o, kv{"unset", unset})
+	}
+	if len(absent) > 0 {
+		o = append(o, kv{"notOnSite", absent})
+	}
 	return o
+}
+
+// omissions says, once for a whole list, what a field missing from an
+// issue means: unset on it, or a field the site does not have.
+func omissions(r *renderer, issues []jira.Issue, fs []field) object {
+	var out object
+	left := false
+	var absent []string
+	for _, f := range fs {
+		missing, everywhere := 0, len(issues) > 0
+		for i := range issues {
+			if isEmpty(f.get(r, &issues[i])) {
+				missing++
+				everywhere = everywhere && slices.Contains(issues[i].Absent, f.name)
+			} else {
+				everywhere = false
+			}
+		}
+		left = left || missing > 0
+		if missing > 0 && everywhere {
+			absent = append(absent, f.name)
+		}
+	}
+	if left {
+		out = append(out, kv{"note", "a field left out of an issue is unset on it"})
+	}
+	if len(absent) > 0 {
+		out = append(out, kv{"notOnSite", absent})
+	}
+	return out
 }
 
 func previewOf(issues []jira.Issue) []string {
@@ -236,11 +298,13 @@ func (e *env) emitList(issues []jira.Issue, total int, fs []field, meta object) 
 	var b bytes.Buffer
 	switch format {
 	case "json":
+		r.inList = true
 		list := make([]object, len(issues))
 		for i := range issues {
 			list[i] = issueObject(r, &issues[i], fs)
 		}
 		env := append(object{{"total", total}, {"count", len(issues)}}, meta...)
+		env = append(env, omissions(r, issues, fs)...)
 		env = append(env, kv{"issues", list})
 		enc := json.NewEncoder(&b)
 		enc.SetEscapeHTML(false)

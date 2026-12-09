@@ -19,6 +19,7 @@ description: Read and change Jira Data Center with the kite CLI. Use when a task
 - Ask for the columns the task needs: `--fields key,status,assignee`, or add to the defaults with `--fields +labels,sprints`. A narrow list also makes the search itself faster.
 - Descriptions are the costliest field: `-d plain` for one line, `-d none` to drop them; `--comments 3` for the latest three.
 - When the result is data to process rather than read (more than ~30 issues, an export, input for a script), write it to a file: `--all -o issues.jsonl`. stdout then carries only `{path, count, total, preview}`; open the file with `jq` or code for the parts you need.
+- JSON leaves empty fields out. A missing field is unset on that issue; `notOnSite` lists the fields this site does not have at all.
 - TSV escapes tabs and newlines as `\t` and `\n`; use `-f json` or `-f ndjson` when a value's text must be exact.
 - A list that was cut says so on stderr (`50 of 312 issues`); raise `--limit` or use `--all -o`.
 

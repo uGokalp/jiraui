@@ -10,6 +10,24 @@ import (
 // applyCustom reads the fields a site added, by the names it gives them,
 // so Story Points or Epic Link are found whatever their ids are.
 func (iss *Issue) applyCustom(names map[string]string, fields map[string]json.RawMessage) {
+	has := map[string]bool{}
+	for _, n := range names {
+		has[strings.ToLower(n)] = true
+	}
+	iss.Absent = nil
+	for _, k := range []struct {
+		field string
+		names []string
+	}{
+		{"storyPoints", []string{"story points", "story point estimate"}},
+		{"epic", []string{"epic link"}},
+		{"epicName", []string{"epic name"}},
+		{"sprints", []string{"sprint"}},
+	} {
+		if !slices.ContainsFunc(k.names, func(n string) bool { return has[n] }) {
+			iss.Absent = append(iss.Absent, k.field)
+		}
+	}
 	ids := make([]string, 0, len(fields))
 	for id := range fields {
 		if strings.HasPrefix(id, "customfield_") && names[id] != "" {
