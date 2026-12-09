@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- kite changes only report failure when nothing changed. After each change it reads the issue back, so a change whose answer was lost on a slow site or proxy is reported as done. When the issue can't be read back either, kite exits 7 (`unknown_outcome`) and says to check the issue before retrying.
+- Running a change twice is safe. A move to the status the issue is already in, an assign to the current assignee, and a comment identical to one added in the last 15 minutes all do nothing and report `changed: false`.
+- Changes print one result: `{ok, changed, note, warning, issue}`.
+- `kite transition` takes a status name as well as a move name, matched loosely, and fills the resolution with Done when closing. `kite assign` takes a full name or email as well as a login, and refuses to guess between people. `kite edit` types each value from the issue's edit screen (options, numbers, dates such as `+3d`, users), and `kite edit KEY` lists the fields you can change.
+- Fixed:
+  - A change answered with a redirect was silently re-sent as a read and reported as done.
+  - An empty success labelled as a web page was reported as a failure.
+  - Slow changes timed out after 40 seconds.
+  - Comments starting with `-` or `@` were taken for flags or files.
+  - Reads now retry when the site is busy.
+
 ## 0.6.0
 
 - kite changes issues: `kite comment`, `kite transition`, `kite assign` and `kite edit --set field=value`. Comments and descriptions are written in Markdown. Each change prints the issue as it is now, and `--dry-run` prints the request without sending it. Changes are off until you turn on Settings → Let kite change issues.

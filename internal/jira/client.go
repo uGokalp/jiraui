@@ -38,6 +38,10 @@ var ErrRejected = errors.New("jira: rejected")
 // ErrNotFound means the issue or page does not exist.
 var ErrNotFound = errors.New("jira: not found")
 
+// ErrRedirected means the site answered a change with a redirect, which
+// Go would follow as a GET; the change was not made.
+var ErrRedirected = errors.New("jira: the site answered the change with a redirect")
+
 // HTMLError means a proxy or a sign-in page returned a document.
 var HTMLError = errors.New("jira returned a web page instead of JSON")
 
@@ -49,6 +53,8 @@ type Client struct {
 	Secret   string
 	HTTP     *http.Client
 	SampleRT *SampleTransport
+
+	writeHTTP *http.Client
 
 	// DryRun records writes in Planned instead of sending them.
 	DryRun  bool
@@ -84,9 +90,14 @@ func New(base, auth, user, secret, caFile string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	slow := transport.Clone()
+	slow.ResponseHeaderTimeout = 0
 	return &Client{
 		Base: base, Auth: auth, User: user, Secret: strings.TrimSpace(secret),
 		HTTP: &http.Client{Timeout: 60 * time.Second, Transport: transport},
+		writeHTTP: &http.Client{Transport: slow, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 	}, nil
 }
 
@@ -153,8 +164,39 @@ type fetched struct {
 	code int
 }
 
+// get reads, trying again twice when the site is busy or drops a
+// connection it had taken, as reading twice changes nothing. A site that
+// cannot be reached or is slow fails at once, so the cache can answer.
 func (c *Client) get(ctx context.Context, path string, q url.Values, etag string) (fetched, error) {
-	return c.do(ctx, http.MethodGet, path, q, nil, etag)
+	var res fetched
+	var err error
+	for attempt, wait := 0, 500*time.Millisecond; ; attempt, wait = attempt+1, wait*3 {
+		res, err = c.do(ctx, http.MethodGet, path, q, nil, etag)
+		if err == nil || attempt == 2 || !transient(res.code, err) {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return res, err
+		case <-time.After(wait):
+		}
+	}
+}
+
+func transient(code int, err error) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	var ne net.Error
+	var op *net.OpError
+	var dns *net.DNSError
+	switch {
+	case code != 0, !errors.As(err, &ne), ne.Timeout(), errors.As(err, &dns),
+		errors.As(err, &op) && op.Op == "dial", errors.Is(err, context.Canceled):
+		return false
+	}
+	return true
 }
 
 // Request is a write, as DryRun records it.
@@ -204,6 +246,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, payl
 		req.Header.Set("Authorization", "Bearer "+c.Secret)
 	}
 	hc := c.HTTP
+	if method != http.MethodGet && c.writeHTTP != nil {
+		hc = c.writeHTTP
+	}
 	if hc == nil {
 		hc = http.DefaultClient
 	}
@@ -212,6 +257,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, payl
 		return fetched{}, err
 	}
 	defer resp.Body.Close()
+	if method != http.MethodGet && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fetched{code: resp.StatusCode}, fmt.Errorf("%w to %s", ErrRedirected, resp.Header.Get("Location"))
+	}
 	if resp.StatusCode == http.StatusNotModified {
 		et := resp.Header.Get("ETag")
 		if et == "" {
@@ -231,7 +279,8 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, payl
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusUnprocessableEntity {
 		return out, fmt.Errorf("%w: %s", ErrRejected, snippet(body))
 	}
-	if readErr != nil {
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if readErr != nil && !(ok && method != http.MethodGet) {
 		return out, readErr
 	}
 	if resp.StatusCode == http.StatusNotFound {
@@ -239,6 +288,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, payl
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return out, fmt.Errorf("jira: %s %s", resp.Status, snippet(body))
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return out, nil
 	}
 	if looksLikeHTML(body) || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		return out, HTMLError

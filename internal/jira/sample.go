@@ -160,6 +160,10 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 		return sampleMySprints()
 	case path == "/rest/api/2/search":
 		return sampleSearch(q)
+	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/editmeta"):
+		return sampleEditMeta(strings.TrimSuffix(strings.TrimPrefix(path, "/rest/api/2/issue/"), "/editmeta"))
+	case path == "/rest/api/2/user/assignable/search" || path == "/rest/api/2/user/search":
+		return ok(sampleUserSearch(q.Get("username")))
 	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/transitions"):
 		return sampleTransitionsBody(strings.TrimSuffix(strings.TrimPrefix(path, "/rest/api/2/issue/"), "/transitions"))
 	case strings.HasPrefix(path, "/rest/api/2/issue/") && strings.HasSuffix(path, "/remotelink"):

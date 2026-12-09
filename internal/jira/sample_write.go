@@ -116,12 +116,78 @@ func sampleTransitionsBody(key string) ([]byte, int, error) {
 	for _, m := range sampleTransitions(s) {
 		t := map[string]any{"id": m.id, "name": m.name, "to": map[string]any{"name": m.to, "statusCategory": map[string]string{"key": m.cat}}, "fields": map[string]any{}}
 		if m.needsResolution {
-			t["fields"] = map[string]any{"resolution": map[string]any{"required": true, "name": "Resolution"}}
+			t["fields"] = map[string]any{"resolution": map[string]any{
+				"required": true, "name": "Resolution", "hasDefaultValue": false,
+				"schema":        map[string]string{"type": "resolution", "system": "resolution"},
+				"allowedValues": named(sampleResolutions), "operations": []string{"set"},
+			}}
 		}
 		list = append(list, t)
 	}
 	b, err := json.Marshal(map[string]any{"transitions": list})
 	return b, http.StatusOK, err
+}
+
+func named(list []string) []map[string]string {
+	out := make([]map[string]string, len(list))
+	for i, v := range list {
+		out[i] = map[string]string{"id": fmt.Sprint(i + 1), "name": v}
+	}
+	return out
+}
+
+var samplePriorities = []string{"Highest", "High", "Medium", "Low", "Lowest"}
+
+func sampleEditMeta(key string) ([]byte, int, error) {
+	s, ok := sampleSeedByKey(key)
+	if !ok {
+		return nil, http.StatusNotFound, nil
+	}
+	field := func(name, typ, items, system, custom string, allowed []map[string]string, ops ...string) map[string]any {
+		schema := map[string]string{"type": typ}
+		for k, v := range map[string]string{"items": items, "system": system, "custom": custom} {
+			if v != "" {
+				schema[k] = v
+			}
+		}
+		f := map[string]any{"required": name == "Summary", "name": name, "schema": schema, "operations": ops}
+		if allowed != nil {
+			f["allowedValues"] = allowed
+		}
+		return f
+	}
+	components := []string{}
+	if s.ProjectKey == "PLAT" {
+		components = []string{"Exports", "Search", "Workers"}
+	}
+	fields := map[string]any{
+		"summary":           field("Summary", "string", "", "summary", "", nil, "set"),
+		"description":       field("Description", "string", "", "description", "", nil, "set"),
+		"environment":       field("Environment", "string", "", "environment", "", nil, "set"),
+		"priority":          field("Priority", "priority", "", "priority", "", named(samplePriorities), "set"),
+		"duedate":           field("Due Date", "date", "", "duedate", "", nil, "set"),
+		"labels":            field("Labels", "array", "string", "labels", "", nil, "add", "set", "remove"),
+		"components":        field("Component/s", "array", "component", "components", "", named(components), "add", "set", "remove"),
+		"fixVersions":       field("Fix Version/s", "array", "version", "fixVersions", "", named([]string{"2.4", "2.5"}), "set", "add", "remove"),
+		"assignee":          field("Assignee", "user", "", "assignee", "", nil, "set"),
+		"customfield_10002": field("Story Points", "number", "", "", "com.atlassian.jira.plugin.system.customfieldtypes:float", nil, "set"),
+		"customfield_10008": field("Epic Link", "any", "", "", "com.pyxis.greenhopper.jira:gh-epic-link", nil, "set"),
+	}
+	b, err := json.Marshal(map[string]any{"fields": fields})
+	return b, http.StatusOK, err
+}
+
+func sampleUserSearch(q string) []map[string]any {
+	q = strings.ToLower(q)
+	out := []map[string]any{}
+	for display, login := range sampleLogins {
+		email := login + "@kite.test"
+		if q == "" || strings.HasPrefix(strings.ToLower(login), q) || strings.HasPrefix(email, q) || slices.ContainsFunc(strings.Fields(strings.ToLower(display)), func(w string) bool { return strings.HasPrefix(w, q) }) || strings.HasPrefix(strings.ToLower(display), q) {
+			out = append(out, map[string]any{"name": login, "key": login, "displayName": display, "emailAddress": email, "active": true})
+		}
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
+	return out
 }
 
 func sampleTransition(s *seed, body map[string]json.RawMessage) error {

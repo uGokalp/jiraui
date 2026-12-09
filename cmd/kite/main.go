@@ -146,7 +146,7 @@ func parseArgs(args []string) (options, []string, error) {
 			pos = append(pos, args[i+1:]...)
 			break
 		}
-		if len(a) < 2 || a[0] != '-' {
+		if len(a) < 2 || a[0] != '-' || strings.ContainsAny(a, " \t\n") {
 			pos = append(pos, a)
 			continue
 		}
@@ -210,6 +210,8 @@ func classify(err error) *cliError {
 		return &cliError{Code: "forbidden", Msg: err.Error(), Hint: "this user may not see or change it", exit: 4}
 	case errors.Is(err, jira.ErrNotFound):
 		return &cliError{Code: "not_found", Msg: err.Error(), exit: 3}
+	case errors.Is(err, jira.ErrRedirected):
+		return &cliError{Code: "redirected", Msg: err.Error(), Hint: "nothing was changed; the site address is probably off (http for https, or a missing path), fix it in Kite Settings or KITE_SITE", exit: 5}
 	case errors.Is(err, jira.HTMLError):
 		return &cliError{Code: "proxy", Msg: err.Error(), Hint: "a proxy or sign-in page answered; check the site address and VPN", exit: 5}
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne):
@@ -284,7 +286,8 @@ Commands:
 	fmt.Fprint(w, `
 Data goes to stdout; errors go to stderr as JSON {"error","message","hint"}.
 Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 unauthorized, 5 network or offline_miss,
-6 a change refused (writes_off, rejected, invalid_transition).
+6 a change refused and nothing changed, 7 a change whose outcome is unknown (read the issue before retrying).
+A change prints {ok, changed, note, warning, issue}; kite reads the issue back, so ok means it is there.
 Changes need KITE_WRITE=1 or Kite → Settings → Let kite change issues; --dry-run shows them without either.
 Sign-in: the Kite app's (Settings), or KITE_SITE with KITE_TOKEN (KITE_AUTH=basic with KITE_USER for a password).
 Run `+"`kite schema`"+` for commands, flags and fields as JSON.

@@ -129,6 +129,8 @@ type User struct {
 	Display string `json:"display"`
 	Email   string `json:"email,omitempty"`
 	Avatar  string `json:"avatar,omitempty"`
+
+	Inactive bool `json:"inactive,omitempty"`
 }
 
 // Server describes the site.

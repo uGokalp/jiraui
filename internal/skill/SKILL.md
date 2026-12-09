@@ -24,12 +24,18 @@ description: Read and change Jira Data Center with the kite CLI. Use when a task
 
 ## Change an issue
 
-- `kite comment KEY 'Markdown text'`, or pipe a longer one: `... | kite comment KEY -`.
-- `kite transition KEY` lists the moves allowed now; `kite transition KEY 'In Review'` moves by move or status name. A move that needs fields takes them as `--set resolution=Done`.
-- `kite assign KEY login|me|none`. The login is the `assigneeLogin` field, not the display name.
-- `kite edit KEY --set field=value ...`: `labels+=x` adds, `labels-=x` removes, `labels=a,b` replaces; also summary, description (Markdown), priority, due, components, fixVersions, storyPoints, epic, or any field by its name.
+Say what you want in plain terms; kite works out the Jira details:
 
-Each prints the issue's changed fields as JSON, so read the result rather than fetching again. Run the change with `--dry-run` first when the user has not asked for that exact change; it prints the request and sends nothing. Writes are off until the user turns on Kite → Settings → Let kite change issues (or sets `KITE_WRITE=1`); on `writes_off`, show the dry run and ask the user to turn them on.
+- `kite comment KEY 'Markdown text'`, or pipe a longer one: `... | kite comment KEY -`.
+- `kite transition KEY 'In Review'` moves to a status by its name (or by the move's name). Closing fills the resolution with Done; `--set resolution=Duplicate` picks another.
+- `kite assign KEY 'Priya Shah'|pshah|priya@corp.com|me|none`.
+- `kite edit KEY --set field=value ...`: `labels+=x` adds, `labels-=x` removes, `labels=a,b` replaces; `priority=high`, `due=+3d`, `storyPoints=5`, `epic=KEY-1`, or any field by its name.
+
+When a value is refused, the error lists what is allowed: the moves from the current status, the closest logins, the field's options. Use that list for the next try. To look before acting, `kite transition KEY` lists the moves and the fields they need, and `kite edit KEY` lists the fields you can change and their options.
+
+Every change prints one JSON line: `{ok, changed, note, warning, issue}`. kite reads the issue back after sending, so `ok: true` means the change is on the issue. `changed: false` means it already was (the status, assignee or an identical recent comment), so running a change twice is safe. Trust that result; there is no need to fetch the issue again.
+
+`--dry-run` prints the requests and sends nothing. Use it when the user has not asked for that exact change. Writes are off until the user turns on Kite → Settings → Let kite change issues (or sets `KITE_WRITE=1`). On `writes_off`, show the dry run and ask the user to turn writes on.
 
 ## Speed
 
@@ -39,8 +45,9 @@ The site is often slow. `--max-age 10m` answers an issue from the cache when it 
 
 Errors are one JSON line on stderr: `{"error", "message", "hint"}`. Act on the exit code:
 
-- 2 `usage`: fix the command; the message names the bad flag or field.
-- 3 `not_found`: the key or filter does not exist, or is hidden from this user.
+- 2 `usage`: fix the command; the message names the bad flag, field or value and what is allowed.
+- 3 `not_found`: the key or filter does not exist, or this user cannot see it.
 - 4 `not_signed_in` / `unauthorized` / `forbidden` / `keychain`: stop and tell the user to sign in under Kite → Settings, or to approve kite in the macOS keychain prompt.
-- 5 `network` / `offline_miss`: retry with `--max-age 1h`, or use `kite local`.
-- 6 `writes_off`, `rejected`, `invalid_transition`: the change was refused; the hint lists the allowed moves or the field Jira named.
+- 5 `network` / `offline_miss` / `redirected`: for a read, retry with `--max-age 1h`, or use `kite local`. For a change, kite has already checked the issue, and the change is not on it; running the same command again is safe.
+- 6 `writes_off` / `rejected` / `invalid_transition` / `invalid_user`: the change was refused and nothing changed. The hint says what Jira wants.
+- 7 `unknown_outcome`: the site did not answer, and the issue could not be read back. Run `kite issue KEY` and check before you retry.

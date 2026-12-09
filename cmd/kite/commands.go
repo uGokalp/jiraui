@@ -25,6 +25,10 @@ type command struct {
 	run     func(ctx context.Context, e *env, args []string) error
 }
 
+const writeMore = "Prints one JSON line: {ok, changed, action, key, note, warning, issue}. changed is false when the issue already was that way. " +
+	"kite reads the issue back after sending, so ok means the change is on the issue, even if the site's answer was lost (then warning says so). " +
+	"Needs KITE_WRITE=1 or Kite → Settings → Let kite change issues; --dry-run prints the requests instead."
+
 var listFlags = []string{"fields", "format", "out", "limit", "all", "description", "comments"}
 
 var commands []command
@@ -61,20 +65,24 @@ func init() {
 			doc:   "Projects I can see.",
 			flags: []string{"format", "out"}},
 		{name: "comment", args: "KEY [TEXT|-]", minArgs: 1, maxArgs: -1, run: runComment,
-			doc:   "Add a comment, written in Markdown. With - or no text it reads stdin.",
-			more:  "Changes need KITE_WRITE=1 or Kite → Settings → Let kite change issues. Prints the issue with the new comment as JSON.",
-			flags: []string{"wiki", "dry-run", "fields", "format"}},
-		{name: "transition", args: "KEY [MOVE]", minArgs: 1, maxArgs: -1, run: runTransition,
-			doc:   "Move an issue by the move's name, the status it leads to, or its id. Without MOVE, list the moves allowed now.",
-			more:  "Fields the move asks for go in --set, such as --set resolution=Done. Prints the issue as JSON.",
-			flags: []string{"set", "dry-run", "fields", "format"}},
+			doc:   "Add a comment, written in Markdown. With - or no text it reads stdin. The same text is not added twice within 15 minutes.",
+			more:  writeMore,
+			flags: []string{"wiki", "dry-run", "fields", "comments"}},
+		{name: "transition", args: "KEY [MOVE|STATUS]", minArgs: 1, maxArgs: -1, run: runTransition,
+			doc: "Move an issue to a status, by the status's name, the move's name or its id. Without MOVE, list the moves allowed now and the fields they need.",
+			more: "Names match loosely (in-review finds In Review). An issue already in that status is left alone. A move to a done status fills the resolution with Done (or Fixed) unless --set resolution=... says otherwise; other required fields go in --set.\n" +
+				writeMore,
+			flags: []string{"set", "dry-run", "fields"}},
 		{name: "assign", args: "KEY USER|me|none", minArgs: 2, maxArgs: 2, run: runAssign,
-			doc:   "Assign an issue to a user name (assigneeLogin), to me, or to nobody.",
-			flags: []string{"dry-run", "fields", "format"}},
+			doc:   "Assign an issue to a user by login, full display name or email, to me, or to nobody.",
+			more:  "The user must match exactly one person who may be given the issue; otherwise the error lists the closest logins.\n" + writeMore,
+			flags: []string{"dry-run", "fields"}},
 		{name: "edit", args: "KEY", minArgs: 1, maxArgs: 1, run: runEdit,
-			doc:   "Change fields with --set: summary, description, environment, priority, due, labels, components, fixVersions, versions, storyPoints, epic, assignee, or any field by its name or customfield id.",
-			more:  "labels=a,b replaces the list, labels+=a adds, labels-=a removes. Descriptions are Markdown unless --wiki. A value that reads as JSON is sent as JSON. Prints the issue's changed fields as JSON.",
-			flags: []string{"set", "wiki", "dry-run", "fields", "format"}},
+			doc: "Change fields with --set field=value. Without --set, list the fields this issue lets you change, their types and allowed values.",
+			more: "A field is its id or name, loosely: summary, description, priority, due, labels, components, fixVersions, storyPoints, epic, sprint, assignee, or any custom field. " +
+				"Values are typed from the field: numbers, dates (2026-12-31, today, +3d), options matched without case, users by login, name or email. " +
+				"labels=a,b replaces a list, labels+=a adds, labels-=a removes. Descriptions are Markdown unless --wiki.\n" + writeMore,
+			flags: []string{"set", "wiki", "dry-run", "fields"}},
 		{name: "local", args: "[QUERY]", maxArgs: -1, run: runLocal,
 			doc:   "Search issues already on this machine, by key, summary or assignee. Never uses the network.",
 			more:  "An empty query lists the most recently updated. Rows come from every page the app or kite has loaded.",
@@ -401,7 +409,7 @@ func runSchema(_ context.Context, e *env, _ []string) error {
 		"ndjson": "One JSON object per issue or row per line.",
 		"tsv":    "Header row, then one row per issue; the default for lists. Tabs, newlines and backslashes in values are escaped as \\t, \\n and \\\\; list values are joined with \"; \".",
 	}
-	out.Exit = map[string]string{"0": "ok", "1": "error or partial", "2": "usage", "3": "not_found", "4": "unauthorized, forbidden, not_signed_in or keychain", "5": "network, proxy or offline_miss", "6": "writes_off, rejected or invalid_transition: a change was refused"}
+	out.Exit = map[string]string{"0": "ok", "1": "error or partial", "2": "usage", "3": "not_found", "4": "unauthorized, forbidden, not_signed_in or keychain", "5": "network, proxy or offline_miss", "6": "writes_off, rejected, invalid_transition or invalid_user: a change was refused and nothing changed", "7": "unknown_outcome: the site did not answer a change and could not be read back; read the issue before trying again"}
 	out.Env = map[string]string{
 		"KITE_SITE": "Site address; overrides the app's sign-in", "KITE_TOKEN": "Personal access token, or password with KITE_AUTH=basic",
 		"KITE_AUTH": "bearer (default) or basic", "KITE_USER": "User name for basic", "KITE_CA": "PEM file of a company certificate",

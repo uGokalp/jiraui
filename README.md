@@ -89,11 +89,11 @@ kite schema                              # commands, flags and fields as JSON
 
 kite comment PLAT-128 'Fixed in **worker.go**'          # Markdown, sent as wiki markup
 kite transition PLAT-128 'In Review'                    # by move or status name; no name lists the moves
-kite assign PLAT-128 me
+kite assign PLAT-128 'Priya Shah'                       # login, full name, email, me or none
 kite edit PLAT-128 --set labels+=perf --set storyPoints=3 --dry-run
 ```
 
-Issues print as Markdown, lists as TSV; `-f json` or `-f ndjson` for either. `--max-age 10m` answers an issue from the cache when it is that fresh, and `--offline` never asks the site. Errors are one JSON line on stderr, with exit codes 2 (usage), 3 (not found), 4 (not signed in), 5 (network) and 6 (a change refused).
+Issues print as Markdown, lists as TSV; `-f json` or `-f ndjson` for either. `--max-age 10m` answers an issue from the cache when it is that fresh, and `--offline` never asks the site. Errors are one JSON line on stderr, with exit codes 2 (usage), 3 (not found), 4 (not signed in), 5 (network), 6 (a change refused, nothing changed) and 7 (a change whose outcome is unknown). A change prints `{ok, changed, note, warning, issue}`; kite reads the issue back after sending, so `ok` means the change is there, and running a change twice does nothing the second time.
 
 Changes are off until you turn on Settings → Let kite change issues, or set `KITE_WRITE=1` (`KITE_WRITE=0` turns them off whatever the setting says). The sample site always takes them. `--dry-run` prints the requests a change would send, and sends nothing.
 
