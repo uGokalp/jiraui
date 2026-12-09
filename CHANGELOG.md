@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `changed` is true only when the issue read back differs from before. `kite edit` no longer sends values the issue already holds, such as a fix version it has: `note` names them, and when every value is held nothing is sent and `changed` is false. An edit Jira accepts but does not apply reports `changed: false` with a warning.
+
 ## 0.7.1
 
 - JSON says what a missing field means without spending tokens on it. A list says once that a field left out of an issue is unset on it. A single issue or a change result lists the fields you named that are empty, under `unset`. `notOnSite` names fields the site does not have at all, such as story points on a site without them.

@@ -34,7 +34,7 @@ Say what you want in plain terms; kite works out the Jira details:
 
 When a value is refused, the error lists what is allowed: the moves from the current status, the closest logins, the field's options. Use that list for the next try. To look before acting, `kite transition KEY` lists the moves and the fields they need, and `kite edit KEY` lists the fields you can change and their options.
 
-Every change prints one JSON line: `{ok, changed, note, warning, issue}`. kite reads the issue back after sending, so `ok: true` means the change is on the issue. `changed: false` means it already was (the status, assignee or an identical recent comment), so running a change twice is safe. Trust that result; there is no need to fetch the issue again.
+Every change prints one JSON line: `{ok, changed, note, warning, issue}`. kite reads the issue back after sending, so `ok: true` means the change is on the issue. `changed` compares the issue read back with the issue before: `true` only if it now differs. Values the issue already holds are not sent (`note` names them); if all are held, nothing is sent and `changed` is `false`, so running a change twice is safe. Trust that result; there is no need to fetch the issue again.
 
 `--dry-run` prints the requests and sends nothing. Use it when the user has not asked for that exact change. Writes are off until the user turns on Kite → Settings → Let kite change issues (or sets `KITE_WRITE=1`). On `writes_off`, show the dry run and ask the user to turn writes on.
 

@@ -2,7 +2,10 @@
 // projects and search, and the Software agile API for boards and sprints.
 package jira
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Issue is one issue, reduced to what the app shows.
 type Issue struct {
@@ -51,6 +54,10 @@ type Issue struct {
 	// Absent names the custom fields kite reads, such as storyPoints, that
 	// the site does not have for this issue, as opposed to having empty.
 	Absent []string `json:"absent,omitempty"`
+
+	// Fields holds every field as the site sent it, to compare an issue
+	// before and after a change.
+	Fields map[string]json.RawMessage `json:"-"`
 }
 
 // WebLink is a link from the issue to a page outside Jira, such as a

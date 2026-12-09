@@ -116,7 +116,7 @@ func TestTransitionJustWorks(t *testing.T) {
 
 func TestEditTypesValues(t *testing.T) {
 	sampleWrites(t)
-	_, iss := write(t, "edit", "PLAT-128", "--sample",
+	v, iss := write(t, "edit", "PLAT-128", "--sample",
 		"--set", "labels+=ui", "--set", "labels-=perf", "--set", "story points=8", "--set", "due=2027-01-15",
 		"--set", "epic=plat-100", "--set", "priority=highest", "--set", "fix version=2.5")
 	labels, _ := json.Marshal(iss["labels"])
@@ -124,7 +124,10 @@ func TestEditTypesValues(t *testing.T) {
 	if string(labels) != `["export","ui"]` || iss["storyPoints"] != "8" || iss["due"] != "2027-01-15" || iss["epic"] != "PLAT-100" || iss["priority"] != "Highest" || string(fix) != `["2.5"]` {
 		t.Fatalf("got %v", iss)
 	}
-	if v, _ := write(t, "edit", "PLAT-128", "--set", "priority=Highest", "--sample"); v["warning"] != nil {
+	if v["changed"] != true || v["note"] != "already set, not sent: epic" {
+		t.Fatalf("the edit: %v", v)
+	}
+	if v, _ := write(t, "edit", "PLAT-128", "--set", "priority=Highest", "--sample"); v["warning"] != nil || v["changed"] != false {
 		t.Fatalf("setting the value it has: %v", v)
 	}
 	for _, c := range []struct{ set, code, want string }{
@@ -225,9 +228,13 @@ func (f *fakeJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"key": "X-1", "fields": map[string]any{
 			"summary": "Fake", "status": map[string]any{"name": f.status, "statusCategory": map[string]string{"key": "new"}},
-			"updated": f.updated.Format("2006-01-02T15:04:05.000-0700"),
-			"comment": map[string]any{"comments": cs, "total": len(cs)},
+			"updated":     f.updated.Format("2006-01-02T15:04:05.000-0700"),
+			"comment":     map[string]any{"comments": cs, "total": len(cs)},
+			"fixVersions": []map[string]any{{"id": "10", "name": "2.4", "released": false}},
+			"labels":      []string{"ui"},
 		}})
+	case "/editmeta":
+		fmt.Fprint(w, `{"fields":{"fixVersions":{"name":"Fix Version/s","operations":["set","add","remove"],"schema":{"type":"array","items":"version","system":"fixVersions"},"allowedValues":[{"id":"10","name":"2.4"},{"id":"11","name":"2.5"}]},"labels":{"name":"Labels","operations":["add","set","remove"],"schema":{"type":"array","items":"string","system":"labels"}}}}`)
 	case "/transitions":
 		fmt.Fprint(w, `{"transitions":[{"id":"11","name":"Start","to":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"fields":{}}]}`)
 	case "/remotelink":
@@ -329,11 +336,11 @@ func TestWritesNeedOptIn(t *testing.T) {
 
 func TestDryRunSendsNothing(t *testing.T) {
 	sampleWrites(t)
-	out, errOut, code := kiteIn(t, "", "edit", "PLAT-128", "--dry-run", "--sample", "--set", "labels=a,b", "--set", "description=**hi**", "--set", "priority=high")
+	out, errOut, code := kiteIn(t, "", "edit", "PLAT-128", "--dry-run", "--sample", "--set", "labels=a,b", "--set", "description=**hi**", "--set", "priority=highest")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	want := `{"ok":true,"changed":false,"dryRun":true,"action":"edit","key":"PLAT-128","requests":[{"method":"PUT","url":"https://jira.kite.test/rest/api/2/issue/PLAT-128","body":{"fields":{"description":"*hi*","labels":["a","b"],"priority":{"name":"High"}}}}]}`
+	want := `{"ok":true,"changed":false,"dryRun":true,"action":"edit","key":"PLAT-128","requests":[{"method":"PUT","url":"https://jira.kite.test/rest/api/2/issue/PLAT-128","body":{"fields":{"description":"*hi*","labels":["a","b"],"priority":{"name":"Highest"}}}}]}`
 	if strings.TrimSpace(out) != want {
 		t.Fatalf("got  %s\nwant %s", out, want)
 	}
@@ -368,5 +375,22 @@ func TestMissingFieldsAreExplained(t *testing.T) {
 	out, _, _ = kiteIn(t, "", "search", "project = PLAT", "-f", "json", "-n", "3", "--fields", "key,storyPoints", "--sample")
 	if strings.Count(out, "unset") != 1 || !strings.Contains(out, `"note":"a field left out of an issue is unset on it"`) || strings.Contains(out, "null") {
 		t.Fatalf("a list says it once: %s", out)
+	}
+}
+
+func TestValuesItHasAreNotReportedAsChanged(t *testing.T) {
+	f := fakeServer(t, "")
+	for _, set := range []string{"fix version=2.4", "fixVersions+=2.4", "labels-=perf", "labels=ui"} {
+		v, iss := write(t, "edit", "X-1", "--set", set)
+		if v["changed"] != false || f.posts != 0 || !strings.Contains(v["note"].(string), "already has") {
+			t.Fatalf("%s: %d sent: %v", set, f.posts, v)
+		}
+		if set == "fix version=2.4" && fmt.Sprint(iss["fixVersions"]) != "[2.4]" {
+			t.Fatalf("%s: the field it named is not shown: %v", set, iss)
+		}
+	}
+	v, _ := write(t, "edit", "X-1", "--set", "fix version=2.4", "--set", "labels+=api")
+	if f.posts != 1 || v["note"] != "already set, not sent: fixVersions" || v["changed"] != false || !strings.Contains(v["warning"].(string), "as it was") {
+		t.Fatalf("an edit Jira took but did not apply: %d sent: %v", f.posts, v)
 	}
 }

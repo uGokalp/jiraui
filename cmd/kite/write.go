@@ -50,9 +50,9 @@ type change struct {
 	note   string
 	send   func(ctx context.Context) error
 	landed func(after jira.Issue) bool
-	// loose means landed can only tell after a lost answer, not after an
-	// accepted change, which may have left the issue as it was.
-	loose bool
+	// differs tells whether the issue read back differs from before; nil
+	// means landed tells it, as the change was not there before.
+	differs func(after jira.Issue) bool
 }
 
 type result struct {
@@ -127,15 +127,26 @@ func (e *env) apply(ctx context.Context, c change) error {
 		return &cliError{Code: ce.Code, exit: ce.exit, Msg: ce.Msg,
 			Hint: c.key + " was read back and does not have the change; running the same command again is safe"}
 	}
-	r := result{OK: true, Changed: true, Action: c.action, Key: c.key, Note: c.note}
+	r := result{OK: true, Action: c.action, Key: c.key, Note: c.note}
+	if err != nil {
+		r.Changed = true
+		r.Warning = fmt.Sprintf("Jira accepted the change, but reading %s back failed (%v), so it is not verified", c.key, err)
+		return e.report(r, nil, c.fields)
+	}
+	landed := c.landed(after)
+	r.Changed = landed
+	if c.differs != nil {
+		r.Changed = c.differs(after)
+	}
 	switch {
 	case sendErr != nil:
 		r.Warning = fmt.Sprintf("the site's answer was lost (%v), but %s was read back and has the change", sendErr, c.key)
-	case err != nil:
-		r.Warning = fmt.Sprintf("Jira accepted the change; reading %s back failed (%v)", c.key, err)
-		return e.report(r, nil, c.fields)
-	case !c.loose && !c.landed(after):
-		r.Warning = "Jira accepted the change, but the issue read back does not show it; a workflow rule may have changed it again"
+	case !landed && r.Changed:
+		r.Warning = "Jira accepted the change, but the issue read back shows other values; a workflow rule may have changed them"
+	case !landed:
+		r.Warning = "Jira accepted the change, but the issue read back is as it was; a workflow rule may have undone it"
+	case !r.Changed:
+		r.Note = strings.TrimSpace(r.Note + " (Jira accepted it, but the issue read back is as it was)")
 	}
 	return e.report(r, &after, c.fields)
 }
@@ -211,6 +222,21 @@ func sameText(a, b string) bool {
 	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
 }
 
+// newComment reports whether a comment with this text is among after
+// and not among before.
+func newComment(before, after []jira.Comment, body string) bool {
+	seen := map[string]bool{}
+	for _, c := range before {
+		seen[c.ID] = true
+	}
+	for _, c := range after {
+		if !seen[c.ID] && sameText(c.Body, body) {
+			return true
+		}
+	}
+	return false
+}
+
 // recentComment finds a comment with this text added in the last while.
 func recentComment(list []jira.Comment, body string, within time.Duration) *jira.Comment {
 	for i := len(list) - 1; i >= 0; i-- {
@@ -252,7 +278,7 @@ func runComment(ctx context.Context, e *env, args []string) error {
 			_, err := e.client.AddComment(ctx, key, markup)
 			return err
 		},
-		landed: func(after jira.Issue) bool { return recentComment(after.Comments, markup, 30*time.Minute) != nil },
+		landed: func(after jira.Issue) bool { return newComment(before.Comments, after.Comments, markup) },
 	})
 }
 
@@ -435,6 +461,9 @@ func runTransition(ctx context.Context, e *env, args []string) error {
 		action: "transition", key: key, fields: fields, note: note,
 		send:   func(ctx context.Context) error { return e.client.Transition(ctx, key, tr.ID, edit.Fields) },
 		landed: func(after jira.Issue) bool { return norm(after.Status) == norm(tr.To) },
+		differs: func(after jira.Issue) bool {
+			return norm(after.Status) != norm(before.Status) || after.Updated.After(before.Updated)
+		},
 	})
 	if errors.Is(err, jira.ErrRejected) {
 		ce := classify(err)
@@ -586,7 +615,11 @@ func runEdit(ctx context.Context, e *env, args []string) error {
 			assign, login = true, x.login
 		}
 	}
-	var shown []string
+	wantLogin := ""
+	if login != nil {
+		wantLogin = *login
+	}
+	var held, shown []string
 	for id := range edit.Fields {
 		shown = append(shown, printable(meta[id]))
 	}
@@ -596,10 +629,49 @@ func runEdit(ctx context.Context, e *env, args []string) error {
 	if assign {
 		shown = append(shown, "assignee", "assigneeLogin")
 	}
+	for id, v := range edit.Fields {
+		if holds(decoded(before.Fields[id]), decoded(v)) {
+			delete(edit.Fields, id)
+			held = append(held, printableName(meta[id]))
+		}
+	}
+	for id, ops := range edit.Update {
+		var keep []map[string]any
+		for _, op := range ops {
+			if !opHeld(before.Fields[id], op) {
+				keep = append(keep, op)
+			}
+		}
+		if len(keep) == 0 {
+			delete(edit.Update, id)
+			held = append(held, printableName(meta[id]))
+			continue
+		}
+		edit.Update[id] = keep
+	}
+	if assign && strings.EqualFold(before.Assignee, wantLogin) {
+		assign = false
+		held = append(held, "assignee")
+	}
+	if len(edit.Fields) == 0 {
+		edit.Fields = nil
+	}
+	if len(edit.Update) == 0 {
+		edit.Update = nil
+	}
+	slices.Sort(held)
+	held = slices.Compact(held)
+	note := ""
+	if len(held) > 0 {
+		note = "already set, not sent: " + strings.Join(held, ", ")
+	}
 	slices.Sort(shown)
 	fields := strings.Join(append([]string{"key", "summary", "status"}, slices.Compact(shown)...), ",")
+	if edit.Fields == nil && edit.Update == nil && !assign {
+		return e.unchanged("edit", before, "the issue already has these values; nothing was sent", fields)
+	}
 	return e.apply(ctx, change{
-		action: "edit", key: key, fields: fields,
+		action: "edit", key: key, fields: fields, note: note,
 		send: func(ctx context.Context) error {
 			if edit.Fields != nil || edit.Update != nil {
 				if err := e.client.EditIssue(ctx, key, edit); err != nil {
@@ -611,9 +683,55 @@ func runEdit(ctx context.Context, e *env, args []string) error {
 			}
 			return nil
 		},
-		landed: func(after jira.Issue) bool { return after.Updated.After(before.Updated) },
-		loose:  true,
+		landed: func(after jira.Issue) bool {
+			for id, v := range edit.Fields {
+				if !holds(decoded(after.Fields[id]), decoded(v)) && !differs(before.Fields[id], after.Fields[id]) {
+					return false
+				}
+			}
+			for id, ops := range edit.Update {
+				for _, op := range ops {
+					if !opHeld(after.Fields[id], op) {
+						return false
+					}
+				}
+			}
+			return !assign || strings.EqualFold(after.Assignee, wantLogin)
+		},
+		differs: func(after jira.Issue) bool {
+			for id := range edit.Fields {
+				if differs(before.Fields[id], after.Fields[id]) {
+					return true
+				}
+			}
+			for id := range edit.Update {
+				if differs(before.Fields[id], after.Fields[id]) {
+					return true
+				}
+			}
+			return assign && !strings.EqualFold(before.Assignee, after.Assignee)
+		},
 	})
+}
+
+// opHeld reports whether an add is in the list already, or a remove is
+// not in it.
+func opHeld(raw json.RawMessage, op map[string]any) bool {
+	list, _ := decoded(raw).([]any)
+	if v, ok := op["add"]; ok {
+		return contains(list, decoded(v))
+	}
+	if v, ok := op["remove"]; ok {
+		return !contains(list, decoded(v))
+	}
+	return false
+}
+
+func printableName(f jira.MetaField) string {
+	if p := printable(f); p != "extra" {
+		return p
+	}
+	return f.ID
 }
 
 // listEditable prints the fields this user may change on the issue, with

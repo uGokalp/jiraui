@@ -433,8 +433,11 @@ func parseIssue(body []byte) (Issue, error) {
 		Names  map[string]string          `json:"names"`
 		Fields map[string]json.RawMessage `json:"fields"`
 	}
-	if json.Unmarshal(body, &custom) == nil && len(custom.Names) > 0 {
-		iss.applyCustom(custom.Names, custom.Fields)
+	if json.Unmarshal(body, &custom) == nil {
+		iss.Fields = custom.Fields
+		if len(custom.Names) > 0 {
+			iss.applyCustom(custom.Names, custom.Fields)
+		}
 	}
 	return iss, nil
 }

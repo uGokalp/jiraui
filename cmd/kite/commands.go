@@ -25,7 +25,7 @@ type command struct {
 	run     func(ctx context.Context, e *env, args []string) error
 }
 
-const writeMore = "Prints one JSON line: {ok, changed, action, key, note, warning, issue}. changed is false when the issue already was that way. " +
+const writeMore = "Prints one JSON line: {ok, changed, action, key, note, warning, issue}. changed is true only when the issue read back differs from before; values it already holds are not sent. " +
 	"kite reads the issue back after sending, so ok means the change is on the issue, even if the site's answer was lost (then warning says so). " +
 	"Needs KITE_WRITE=1 or Kite → Settings → Let kite change issues; --dry-run prints the requests instead."
 
