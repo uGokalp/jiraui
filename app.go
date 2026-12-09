@@ -157,6 +157,9 @@ type App struct {
 	tabs   []*Tab
 	active int
 	recent []string
+	// lists holds the issue keys each list page shows, by its path, in
+	// order, for the keys going to the next and previous issue.
+	lists map[string][]string
 
 	projectsOpen, sprintsOpen, filtersOpen *ui.Signal[bool]
 
@@ -212,7 +215,7 @@ type Tab struct {
 func newApp(dir string) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
-		ctx: ctx, cancel: cancel, dataDir: dir, rev: ui.NewSignal(uint64(0)),
+		ctx: ctx, cancel: cancel, dataDir: dir, rev: ui.NewSignal(uint64(0)), lists: map[string][]string{},
 		lanes: 4, sideW: 248, auth: "bearer",
 		projectsOpen: ui.NewSignal(true), sprintsOpen: ui.NewSignal(true), filtersOpen: ui.NewSignal(true),
 		paletteOpen: ui.NewSignal(false), paletteQuery: ui.NewSignal(""), paletteSel: ui.NewSignal(0),
@@ -990,7 +993,7 @@ func (a *App) load() {
 			if path == "" || !strings.HasPrefix(path, "/") {
 				continue
 			}
-			a.tabs = append(a.tabs, &Tab{ID: a.nextID(), Router: ui.NewRouter(path)})
+			a.tabs = append(a.tabs, &Tab{ID: a.nextID(), Router: newRouter(path)})
 		}
 		if len(a.tabs) == 0 {
 			a.addTab("/work")
@@ -1147,7 +1150,7 @@ func (a *App) addTab(path string) *Tab {
 	if path == "" {
 		path = "/work"
 	}
-	t := &Tab{ID: a.nextID(), Router: ui.NewRouter(path)}
+	t := &Tab{ID: a.nextID(), Router: newRouter(path)}
 	a.tabs = append(a.tabs, t)
 	a.active = len(a.tabs) - 1
 	a.save()
@@ -1225,6 +1228,14 @@ func (a *App) moveTab(t *Tab, to int) {
 		}
 	}
 	a.save()
+}
+
+// newRouter is a tab's history. Pages show at once: a slide on every
+// click reads as the screen shifting.
+func newRouter(path string) *ui.Router {
+	r := ui.NewRouter(path)
+	r.Transition = ui.PageNone
+	return r
 }
 
 func (a *App) openIssue(key string, newTab bool) {

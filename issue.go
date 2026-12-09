@@ -40,7 +40,13 @@ func (a *App) issuePage(r *ui.Route, raw string) {
 		return d
 	}, nil)
 	a.freshBar(func() status { return data.Get().st })
-	ui.DynamicOn(func() shape { return data.Get().shape }, func(sh shape) {
+	a.issueKeys(r, key)
+	kind := func() shape {
+		sh := data.Get().shape
+		sh.page, sh.size = 0, 0
+		return sh
+	}
+	ui.DynamicOn(kind, func(sh shape) {
 		switch sh.kind {
 		case "loading":
 			skeletons(6)
@@ -49,42 +55,90 @@ func (a *App) issuePage(r *ui.Route, raw string) {
 			a.errorState(sh.err)
 			return
 		}
-		ci := data.Peek().ci
-		iss := ci.iss
-		if iss.Key == "" {
-			iss.Key = key
+		// Only what is inside the scroll view is made again as the issue
+		// changes, so a refresh keeps the place it is read at.
+		current := func() shape { return data.Get().shape }
+		issue := func() (cachedIssue, jira.Issue) {
+			ci := data.Peek().ci
+			iss := ci.iss
+			if iss.Key == "" {
+				iss.Key = key
+			}
+			return ci, iss
 		}
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
 			ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-				ui.Column().Selectable().Style(s.Padding(22, 40, 64, 40), s.MaxWidth(820)).Children(func() {
-					a.breadcrumb(iss)
-					ui.Text(iss.Summary).Style(s.FontSize(22), s.FontWeight(650), s.TextColor(k.text), s.Padding(6, 0, 0, 0))
-					section("Description", "", func() {
-						if strings.TrimSpace(ci.desc) == "" {
-							ui.Text("No description.").Style(s.FontSize(13.5), s.TextColor(k.textFaint))
-							return
-						}
-						a.prose(ci.desc)
+				ui.Row().Style(s.Justify(s.Center)).Children(func() {
+					ui.DynamicOn(current, func(shape) {
+						ci, iss := issue()
+						ui.Column().Selectable().Style(s.Grow(1), s.MinWidth(0), s.Padding(22, 40, 64, 40), s.MaxWidth(issueWidth)).Children(func() {
+							a.breadcrumb(iss)
+							ui.Text(iss.Summary).Style(s.FontSize(22), s.FontWeight(650), s.TextColor(k.text), s.Padding(6, 0, 0, 0))
+							section("Description", "", func() {
+								if strings.TrimSpace(ci.desc) == "" {
+									ui.Text("No description.").Style(s.FontSize(13.5), s.TextColor(k.textFaint))
+									return
+								}
+								a.prose(ci.desc)
+							})
+							if iss.Environment != "" {
+								section("Environment", "", func() { a.prose(ci.env) })
+							}
+							if len(iss.Subtasks) > 0 {
+								section("Subtasks", strconv.Itoa(len(iss.Subtasks)), func() { a.refList(iss.Subtasks, nil) })
+							}
+							if len(iss.Links) > 0 {
+								section("Linked issues", strconv.Itoa(len(iss.Links)), func() { a.linkList(iss.Links) })
+							}
+							if len(iss.WebLinks) > 0 {
+								section("Web links", strconv.Itoa(len(iss.WebLinks)), func() { a.webLinks(iss.WebLinks) })
+							}
+							a.activity(iss, ci.comments)
+						})
 					})
-					if iss.Environment != "" {
-						section("Environment", "", func() { a.prose(ci.env) })
-					}
-					if len(iss.Subtasks) > 0 {
-						section("Subtasks", strconv.Itoa(len(iss.Subtasks)), func() { a.refList(iss.Subtasks, nil) })
-					}
-					if len(iss.Links) > 0 {
-						section("Linked issues", strconv.Itoa(len(iss.Links)), func() { a.linkList(iss.Links) })
-					}
-					if len(iss.WebLinks) > 0 {
-						section("Web links", strconv.Itoa(len(iss.WebLinks)), func() { a.webLinks(iss.WebLinks) })
-					}
-					a.activity(iss, ci.comments)
 				})
 			})
-			a.properties(iss)
+			ui.DynamicOn(current, func(shape) {
+				_, iss := issue()
+				a.properties(iss)
+			})
 		})
 	})
 }
+
+// issueKeys goes to the next and previous issue of the list the issue
+// was opened from with J and K, in place of it, so that Back goes to the
+// list, and back to the list with Escape.
+func (a *App) issueKeys(r *ui.Route, key string) {
+	path := r.Path()
+	base := path[:strings.LastIndex(path, "/")]
+	step := func(d int) {
+		keys := a.lists[base]
+		i := slices.Index(keys, key)
+		t := a.tab()
+		if t == nil || i < 0 || i+d < 0 || i+d >= len(keys) {
+			return
+		}
+		next := keys[i+d]
+		t.issue = next
+		a.noteRecent(next)
+		t.Router.Replace(base + "/" + next)
+		a.save()
+		a.changed()
+	}
+	ui.Shortcut(0, ui.KeyJ, func() { step(1) })
+	ui.Shortcut(0, ui.KeyK, func() { step(-1) })
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if t := a.tab(); t != nil && base != "/issue" && t.Router.CanGoBack() {
+			t.Router.Back()
+			a.changed()
+		}
+	})
+}
+
+// issueWidth is the widest the issue's text runs, its padding included:
+// wide enough to use a large window, short enough to read a line of.
+const issueWidth = 1080
 
 func (a *App) prose(md string) {
 	if a.md == nil {

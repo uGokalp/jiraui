@@ -401,9 +401,7 @@ func (a *App) route(r *ui.Route) {
 		a.issuePage(r, r.Param("key"))
 	case r.Match("/work"):
 		r.Title("Your work")
-		a.listPage(r, "Open issues assigned to you.", func() string {
-			return "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"
-		}, "/work")
+		a.listPage(r, "Open issues assigned to you.", func() string { return workJQL }, "/work")
 	case r.Match("/recent"):
 		r.Title("Recent")
 		a.recentPage(r)

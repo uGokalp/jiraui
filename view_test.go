@@ -179,6 +179,20 @@ func TestScreenshots(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Advance(300 * time.Millisecond)
 	saveShot(t, tt, "/tmp/kite-palette.png")
+	tt.Key(0, ui.KeyEscape)
+
+	wide := ui.NewTester(a.view, 1920, 1080)
+	show(t, wide, a)
+	wide.Advance(time.Second)
+	saveShot(t, wide, "/tmp/kite-issue-wide.png")
+	hold := make(chan struct{})
+	a.client.SampleRT.Hold(hold)
+	defer close(hold)
+	a.tab().Router.Push("/work")
+	cmdRefresh.Run(a)
+	a.changed()
+	wide.Advance(200 * time.Millisecond)
+	saveShot(t, wide, "/tmp/kite-updating.png")
 }
 
 func saveShot(t *testing.T, tt *ui.Tester, path string) {

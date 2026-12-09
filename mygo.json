@@ -1,7 +1,7 @@
 {
   "name": "Kite",
   "identifier": "dev.kite.jira",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "buildCommand": "GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-s -o resources/darwin-arm64/kite ./cmd/kite",
   "copyright": "Copyright © 2026 Umur Gokalp",
   "out": "build",

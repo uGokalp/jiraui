@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -50,6 +51,7 @@ func (a *App) sidebar() {
 				out = append(out, sideItem{key: p.Key, path: cp.paths[i], label: p.Name})
 			}
 		}
+		byRank(out, a.projectRanks(), func(it sideItem) string { return it.key })
 		return out
 	}
 	filters := func() []sideItem {
@@ -132,7 +134,9 @@ func (a *App) activeSprintItems() []activeSprintItem {
 			continue
 		}
 		list, _ := a.sprintsByKey(bid, cb.sprintKeys[i], false)
-		for _, sp := range list {
+		// Jira lists a board's sprints oldest first; the newest active
+		// one is the board's current sprint.
+		for _, sp := range slices.Backward(list) {
 			if sp.State == "active" {
 				add(sp)
 			}

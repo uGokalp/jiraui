@@ -149,6 +149,15 @@ func (a *App) sprintPage(r *ui.Route) {
 		return d
 	}, nil)
 	r.Title(func() string { return data.Get().name })
+	ui.Effect(func() {
+		var keys []string
+		for _, col := range data.Get().cols {
+			for _, iss := range col.issues {
+				keys = append(keys, iss.Key)
+			}
+		}
+		a.lists[r.Path()] = keys
+	})
 	a.freshBar(func() status { return data.Get().st })
 	ui.DynamicOn(func() [2]string { d := data.Get(); return [2]string{d.state, d.goal} }, func(v [2]string) {
 		state, goal := v[0], v[1]

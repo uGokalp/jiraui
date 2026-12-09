@@ -524,9 +524,13 @@ func (c *Client) SprintIssues(ctx context.Context, sprintID, start, limit int, e
 	return page, res.etag, false, err
 }
 
-// MySprintsJQL finds the issues of open sprints the signed-in user takes
-// part in: assigned, reported or watched.
-const MySprintsJQL = "sprint in openSprints() AND (assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser())"
+// MySprintsJQL finds the issues of open sprints assigned to the
+// signed-in user. Reported and watched issues sit in other teams' sprints
+// too, so those count only where nothing is assigned (TakingPartJQL).
+const (
+	MySprintsJQL  = "sprint in openSprints() AND assignee = currentUser()"
+	TakingPartJQL = "sprint in openSprints() AND (reporter = currentUser() OR watcher = currentUser())"
+)
 
 // SprintField returns the id of the Sprint field, which every site names
 // differently, such as customfield_10004.
@@ -558,15 +562,26 @@ func (c *Client) MySprints(ctx context.Context, etag string) ([]Sprint, string, 
 	if err != nil {
 		return nil, "", false, err
 	}
-	q := url.Values{}
-	q.Set("jql", MySprintsJQL)
-	q.Set("maxResults", "200")
-	q.Set("fields", field)
-	res, err := c.get(ctx, apiRoot+"/search", q, etag)
+	search := func(jql, etag string) (fetched, error) {
+		q := url.Values{}
+		q.Set("jql", jql)
+		q.Set("maxResults", "200")
+		q.Set("fields", field)
+		return c.get(ctx, apiRoot+"/search", q, etag)
+	}
+	res, err := search(MySprintsJQL, etag)
 	if err != nil || res.code == http.StatusNotModified {
 		return nil, res.etag, res.code == http.StatusNotModified, err
 	}
 	list, err := parseIssueSprints(res.body, field)
+	if err != nil || len(list) > 0 {
+		return list, res.etag, false, err
+	}
+	more, err := search(TakingPartJQL, "")
+	if err != nil {
+		return nil, "", false, err
+	}
+	list, err = parseIssueSprints(more.body, field)
 	return list, res.etag, false, err
 }
 

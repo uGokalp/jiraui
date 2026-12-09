@@ -43,8 +43,11 @@ Set `KITE_HTTP1=1` if a proxy breaks HTTP/2.
 | ⌘F | Ctrl+F | Focus search |
 | ⌘\ | Ctrl+\ | Hide or show the sidebar |
 | ⌘, | Ctrl+, | Settings |
-| ⌘[ / ⌘] | Alt+Left / Alt+Right | Back / forward |
+| ⌘[ / ⌘], or swipe | Alt+Left / Alt+Right | Back / forward |
 | ⌘1–9 | Ctrl+1–9 | Switch tab |
+| ⇧⌘] / ⇧⌘[, ⌥⌘→ / ⌥⌘←, ⌃⇥ | Ctrl+Shift+] / Ctrl+Shift+[, Ctrl+Tab | Next / previous tab |
+| ↓ ↑ or J K, then Return or O | same | In a list: choose an issue, open it |
+| J / K, Esc | same | On an issue: next / previous issue of its list, back to the list |
 
 Click an issue with ⌘ (Ctrl elsewhere) to open it in a new tab.
 

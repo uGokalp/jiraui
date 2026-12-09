@@ -160,16 +160,26 @@ func parseIssueSprints(body []byte, field string) ([]Sprint, error) {
 		return nil, err
 	}
 	var out []Sprint
-	seen := map[int]bool{}
+	count := map[int]int{}
 	for _, iss := range page.Issues {
 		for _, s := range sprintValues(iss.Fields[field]) {
-			if s.ID == 0 || seen[s.ID] || !strings.EqualFold(s.State, "active") {
+			if s.ID == 0 || !strings.EqualFold(s.State, "active") {
 				continue
 			}
-			seen[s.ID] = true
-			out = append(out, s)
+			if count[s.ID] == 0 {
+				out = append(out, s)
+			}
+			count[s.ID]++
 		}
 	}
+	// The sprint holding most of the issues first, and of two as full the
+	// newer, as a sprint left open when the next one started is older.
+	slices.SortStableFunc(out, func(a, b Sprint) int {
+		if d := count[b.ID] - count[a.ID]; d != 0 {
+			return d
+		}
+		return b.ID - a.ID
+	})
 	return out, nil
 }
 

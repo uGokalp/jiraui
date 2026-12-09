@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo"
@@ -120,6 +121,30 @@ func (a *App) choices(kind string) []sideChoice {
 			out = append(out, sideChoice{kind: kind, id: f.ID, label: f.Name, hidden: a.filterHidden(f.ID)})
 		}
 	}
+	// What the sidebar shows first, then what is in use: of projects
+	// their key, of boards their project's.
+	ranks := a.projectRanks()
+	slices.SortStableFunc(out, func(x, y sideChoice) int {
+		if x.hidden != y.hidden {
+			if x.hidden {
+				return 1
+			}
+			return -1
+		}
+		return 0
+	})
+	shown := slices.IndexFunc(out, func(c sideChoice) bool { return c.hidden })
+	if shown < 0 {
+		shown = len(out)
+	}
+	rankKey := func(c sideChoice) string {
+		if c.kind == "f" {
+			return ""
+		}
+		return c.detail
+	}
+	byRank(out[:shown], ranks, rankKey)
+	byRank(out[shown:], ranks, rankKey)
 	return out
 }
 

@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -94,5 +95,24 @@ func TestAbsentNamesFieldsTheSiteLacks(t *testing.T) {
 	iss.applyCustom(map[string]string{"customfield_1": "Sprint", "customfield_2": "Story point estimate"}, nil)
 	if fmt.Sprint(iss.Absent) != "[epic epicName]" {
 		t.Fatalf("absent = %v", iss.Absent)
+	}
+}
+
+func TestSprintsHoldingMostIssuesComeFirst(t *testing.T) {
+	sprint := func(id int) map[string]any {
+		return map[string]any{"fields": map[string]any{"sf": []map[string]any{{"id": id, "name": fmt.Sprint("S", id), "state": "active"}}}}
+	}
+	closed := map[string]any{"fields": map[string]any{"sf": []map[string]any{{"id": 99, "name": "Old", "state": "closed"}}}}
+	body, _ := json.Marshal(map[string]any{"issues": []any{sprint(5), sprint(7), sprint(9), sprint(7), sprint(9), closed}})
+	list, err := parseIssueSprints(body, "sf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, s := range list {
+		ids = append(ids, s.ID)
+	}
+	if fmt.Sprint(ids) != "[9 7 5]" {
+		t.Fatalf("order %v", ids)
 	}
 }

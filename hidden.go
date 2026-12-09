@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"slices"
+	"strings"
 
 	"kite/internal/site"
 )
@@ -44,4 +46,57 @@ func toggled[T comparable](list []T, v T, hide bool) []T {
 		return slices.Delete(slices.Clone(list), i, i+1)
 	}
 	return list
+}
+
+// workJQL is Your work: the user's open issues, last changed first.
+const workJQL = "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"
+
+// projectRanks orders the projects in use: first those holding most of
+// the user's open issues, which changes seldom, so the sidebar does not
+// reorder at every click; then those of the issues opened lately, most
+// recent first. Projects in neither have no rank.
+func (a *App) projectRanks() map[string]int {
+	project := func(key string) string {
+		p, _, _ := strings.Cut(key, "-")
+		return p
+	}
+	work, _ := a.loadSearchCached(workJQL, 1, false, false)
+	count := map[string]int{}
+	var order []string
+	for _, iss := range work.page.Issues {
+		p := project(iss.Key)
+		if count[p] == 0 {
+			order = append(order, p)
+		}
+		count[p]++
+	}
+	slices.SortStableFunc(order, func(x, y string) int { return count[y] - count[x] })
+	for _, key := range a.recent {
+		if p := project(key); p != "" && !slices.Contains(order, p) {
+			order = append(order, p)
+		}
+	}
+	ranks := make(map[string]int, len(order))
+	for i, p := range order {
+		ranks[p] = i
+	}
+	return ranks
+}
+
+// byRank sorts items as ranks has them, those without a rank after, in
+// the order they came.
+func byRank[T any](items []T, ranks map[string]int, key func(T) string) {
+	slices.SortStableFunc(items, func(x, y T) int {
+		rx, okx := ranks[key(x)]
+		ry, oky := ranks[key(y)]
+		switch {
+		case okx && oky:
+			return cmp.Compare(rx, ry)
+		case okx:
+			return -1
+		case oky:
+			return 1
+		}
+		return 0
+	})
 }

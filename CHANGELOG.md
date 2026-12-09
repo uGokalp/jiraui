@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- Keys walk the issues: ↓ ↑ or J K choose an issue in a list and Return opens it; on the issue, J and K go to the next and previous issue of that list and Esc goes back to it. ⇧⌘] and ⇧⌘[, or ⌥⌘→ and ⌥⌘←, switch tabs, and a Go menu holds Back and Forward.
+- Pages no longer slide in, and "Updating" floats over the page instead of pushing it down, so nothing moves as you click or refresh. A refreshed issue keeps the place you read it at.
+- The issue's text sits in the middle of a wide window and uses up to about 1,000 points of it. A line Jira breaks mid-sentence, as text pasted from mail or an editor has, joins back into its paragraph.
+- Active sprints are those holding issues assigned to you, the one holding most first and of two the newer; reported and watched issues count only when nothing is assigned. A followed board shows its newest active sprint.
+- Projects holding most of your open issues come first in the sidebar, then those you opened lately. Settings lists the projects, boards and filters the sidebar shows first.
+
 ## 0.8.0
 
 - The app runs on MyGo 1.0 (beta 9). Its screens are made once and only what changes updates, so an idle frame costs 40 to 200 times less than before, and a list or issue keeps its scroll position while it refreshes in the background.

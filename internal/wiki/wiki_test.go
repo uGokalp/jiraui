@@ -13,6 +13,9 @@ func TestToMarkdown(t *testing.T) {
 		{"plain text", "hello world", "hello world"},
 		{"crlf paragraphs", "one\r\n\r\ntwo", "one\n\ntwo"},
 		{"single newline is hard break", "line one\nline two", "line one\\\nline two"},
+		{"wrapped sentence joins", "The export stalls once a ledger passes forty thousand rows and\nthe worker never logs it.", "The export stalls once a ledger passes forty thousand rows and the worker never logs it."},
+		{"long line ending a sentence breaks", "The export stalls once a ledger passes forty thousand rows today.\nthe worker never logs it.", "The export stalls once a ledger passes forty thousand rows today.\\\nthe worker never logs it."},
+		{"wrapped line before a capital breaks", "The export stalls once a ledger passes forty thousand rows and\nThe worker never logs it.", "The export stalls once a ledger passes forty thousand rows and\\\nThe worker never logs it."},
 		{"explicit line break", "a\\\\b", "a\\\nb"},
 		{"repeated line breaks collapse", "a\\\\\\\\b", "a\\\nb"},
 

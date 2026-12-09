@@ -156,7 +156,7 @@ func sampleRoute(u *url.URL) ([]byte, int, error) {
 			list = append(list, f)
 		}
 		return ok(list)
-	case path == "/rest/api/2/search" && q.Get("jql") == MySprintsJQL:
+	case path == "/rest/api/2/search" && (q.Get("jql") == MySprintsJQL || q.Get("jql") == TakingPartJQL):
 		return sampleMySprints()
 	case path == "/rest/api/2/search":
 		return sampleSearch(q)

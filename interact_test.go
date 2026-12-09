@@ -185,3 +185,99 @@ func TestHideFieldFromItsRow(t *testing.T) {
 		t.Fatalf("card did not fold\n%s", texts(tt))
 	}
 }
+
+func TestKeysWalkAListAndItsIssues(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	keys := a.lists["/work"]
+	if len(keys) < 3 {
+		t.Fatalf("work list %v", keys)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyJ)
+	if a.tab().issue != keys[1] {
+		t.Fatalf("two steps down chose %q, want %q", a.tab().issue, keys[1])
+	}
+	tt.Key(0, ui.KeyK)
+	if a.tab().issue != keys[0] {
+		t.Fatalf("up chose %q", a.tab().issue)
+	}
+	tt.Key(0, ui.KeyEnter)
+	show(t, tt, a)
+	if got := a.tab().Router.Location(); got != "/work/"+keys[0] {
+		t.Fatalf("enter went to %q", got)
+	}
+	tt.Key(0, ui.KeyJ)
+	show(t, tt, a)
+	if got := a.tab().Router.Location(); got != "/work/"+keys[1] {
+		t.Fatalf("J went to %q", got)
+	}
+	tt.Key(0, ui.KeyEscape)
+	show(t, tt, a)
+	if got := a.tab().Router.Location(); got != "/work" {
+		t.Fatalf("escape went to %q, not back to the list", got)
+	}
+}
+
+func TestKeysSwitchTabs(t *testing.T) {
+	a := newTestApp(t)
+	a.addTab("/recent")
+	a.addTab("/issue/PLAT-128")
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	if a.active != 0 {
+		t.Fatalf("next tab from the last: %d", a.active)
+	}
+	tt.Key(ui.Cmd|ui.Alt, ui.KeyLeft)
+	if a.active != 2 {
+		t.Fatalf("previous tab from the first: %d", a.active)
+	}
+}
+
+func TestRefreshDoesNotMoveThePage(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	show(t, tt, a)
+	before, ok := tt.Find("Open issues assigned to you.")
+	if !ok {
+		t.Fatal("no blurb")
+	}
+	hold := make(chan struct{})
+	a.client.SampleRT.Hold(hold)
+	defer close(hold)
+	cmdRefresh.Run(a)
+	a.changed()
+	tt.Frame()
+	if !tt.HasText("Updating") {
+		t.Fatalf("no updating note\n%s", texts(tt))
+	}
+	if after, _ := tt.Find("Open issues assigned to you."); after != before {
+		t.Fatalf("page moved from %v to %v", before, after)
+	}
+}
+
+func TestSidebarPutsProjectsInUseFirst(t *testing.T) {
+	a := newTestApp(t)
+	show(t, ui.NewTester(a.view, 1200, 800), a)
+	a.recent = []string{"BILL-20"}
+	got := strings.Join(func() []string {
+		var out []string
+		for _, c := range a.choices("p") {
+			out = append(out, c.id)
+		}
+		return out
+	}(), ",")
+	if got != "PLAT,BILL" {
+		t.Fatalf("projects %s: the one with most open issues first", got)
+	}
+	a.recent = []string{"ZED-1", "BILL-20"}
+	if r := a.projectRanks(); !(r["PLAT"] < r["BILL"] && r["BILL"] < r["ZED"]) {
+		t.Fatalf("ranks %v: open issues first, then the projects opened lately", r)
+	}
+	a.hide([]sideChoice{{kind: "p", id: "PLAT"}}, true)
+	if c := a.choices("p"); c[0].id != "BILL" || !c[1].hidden {
+		t.Fatalf("shown projects should come first: %+v", c)
+	}
+}

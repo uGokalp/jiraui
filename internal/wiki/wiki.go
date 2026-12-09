@@ -443,10 +443,15 @@ func listMarker(line string) (string, string, bool) {
 
 func (c *converter) sublines(lines []string) []string {
 	var out []string
+	wrapped := false
 	for _, line := range lines {
-		for _, sub := range strings.Split(c.inline(line, 0), "\n") {
+		for i, sub := range strings.Split(c.inline(line, 0), "\n") {
 			sub = strings.TrimSpace(sub)
 			if sub == "" {
+				continue
+			}
+			if i == 0 && wrapped && len(out) > 0 && continues(sub) {
+				out[len(out)-1] += " " + sub
 				continue
 			}
 			if !c.plain {
@@ -454,8 +459,32 @@ func (c *converter) sublines(lines []string) []string {
 			}
 			out = append(out, sub)
 		}
+		wrapped = wrapsAt(line)
 	}
 	return out
+}
+
+// wrapLength is the shortest line taken for one an editor or a mail
+// program wrapped, as they do at 72 or 80 characters.
+const wrapLength = 60
+
+// wrapsAt reports whether a source line looks wrapped mid-sentence: long,
+// and ending without the punctuation that ends a sentence or a clause.
+// Jira breaks the line there, and the text reads in ragged short lines.
+func wrapsAt(line string) bool {
+	line = strings.TrimSpace(line)
+	if utf8.RuneCountInString(line) < wrapLength || strings.HasSuffix(line, "\\\\") {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(line)
+	return !strings.ContainsRune(".:;!?)]}*_|", r)
+}
+
+// continues reports whether a line goes on with the sentence before it:
+// it starts with a lowercase letter.
+func continues(line string) bool {
+	r, _ := utf8.DecodeRuneInString(line)
+	return unicode.IsLower(r)
 }
 
 func (c *converter) joinBreaks(lines []string, indent string) string {

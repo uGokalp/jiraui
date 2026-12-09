@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -119,7 +120,7 @@ func (a *App) listPage(r *ui.Route, blurb string, jql func() string, path string
 		if sh.note != "" {
 			ui.Text(sh.note).Style(s.FontSize(12), s.TextColor(k.warn), s.Padding(4, 16, 0, 16))
 		}
-		a.issueList(func() []listRow { return data.Get().rows }, !ui.Untrack(mine))
+		a.issueList(r.Path(), func() []listRow { return data.Get().rows }, !ui.Untrack(mine))
 		if sh.total > 0 || sh.size > 0 {
 			a.pager(path, sh.page, sh.total, sh.size)
 		}
@@ -176,13 +177,13 @@ func (a *App) recentPage(r *ui.Route) {
 	a.freshBar(func() status { return data.Get().st })
 	ui.Text("Issues you opened on this computer, newest first.").Style(blurbStyle)
 	ui.Show(func() bool { return len(data.Get().rows) > 0 }, func() {
-		a.issueList(func() []listRow { return data.Get().rows }, true)
+		a.issueList(r.Path(), func() []listRow { return data.Get().rows }, true)
 	}, func() {
 		ui.Text("Nothing recent yet. Open an issue and it stays here.").Style(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(18, 20))
 	})
 }
 
-func (a *App) issueList(rows func() []listRow, assignee bool) {
+func (a *App) issueList(path string, rows func() []listRow, assignee bool) {
 	selected := ui.NewMemo(func() string {
 		a.watch()
 		if t := a.tab(); t != nil {
@@ -190,8 +191,18 @@ func (a *App) issueList(rows func() []listRow, assignee bool) {
 		}
 		return ""
 	})
+	ui.Effect(func() {
+		rs := rows()
+		keys := make([]string, 0, len(rs))
+		for _, r := range rs {
+			if r.header == "" {
+				keys = append(keys, r.key)
+			}
+		}
+		a.lists[path] = keys
+	})
 	ui.Show(func() bool { return len(rows()) > 0 }, func() {
-		ui.List(rows, func(r listRow) string { return r.key }, func(r listRow, _ ui.ListRow) {
+		list := ui.List(rows, func(r listRow) string { return r.key }, func(r listRow, _ ui.ListRow) {
 			if r.header != "" {
 				ui.Row().Style(s.Height(32), s.Padding(8, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 					statusMark(r.category, nil)
@@ -201,10 +212,64 @@ func (a *App) issueList(rows func() []listRow, assignee bool) {
 				return
 			}
 			a.issueRow(r, assignee, func() bool { return selected.Get() == r.key })
-		}).Style(s.Grow(1), s.MinHeight(0))
+		})
+		list.Style(s.Grow(1), s.MinHeight(0))
+		a.listKeys(list, rows)
 	}, func() {
 		ui.Text("No issues.").Style(emptyStyle)
 	})
+}
+
+// listKeys moves the chosen issue of a list with the arrow keys, and J
+// and K, and opens it with Enter or O.
+func (a *App) listKeys(list *ui.ListElement[listRow, string], rows func() []listRow) {
+	move := func(d int) {
+		t := a.tab()
+		if t == nil {
+			return
+		}
+		rs := rows()
+		at := slices.IndexFunc(rs, func(r listRow) bool { return r.header == "" && r.key == t.issue })
+		i := at
+		for {
+			switch {
+			case i < 0 && d > 0:
+				i = 0
+			case i < 0:
+				i = len(rs) - 1
+			default:
+				i += d
+			}
+			if i < 0 || i >= len(rs) {
+				return
+			}
+			if rs[i].header == "" {
+				break
+			}
+		}
+		t.issue = rs[i].key
+		list.ScrollTo(i, 0)
+		a.changed()
+	}
+	open := func() {
+		t := a.tab()
+		if t == nil || t.issue == "" {
+			return
+		}
+		if slices.ContainsFunc(rows(), func(r listRow) bool { return r.header == "" && r.key == t.issue }) {
+			a.openIssue(t.issue, false)
+			a.changed()
+		}
+	}
+	for _, key := range []ui.Key{ui.KeyDown, ui.KeyJ} {
+		ui.Shortcut(0, key, func() { move(1) })
+	}
+	for _, key := range []ui.Key{ui.KeyUp, ui.KeyK} {
+		ui.Shortcut(0, key, func() { move(-1) })
+	}
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeyO} {
+		ui.Shortcut(0, key, open)
+	}
 }
 
 func (a *App) issueRow(r listRow, assignee bool, on func() bool) {
@@ -350,7 +415,11 @@ func (a *App) freshBar(st func() status) {
 			}
 			label, col = "Showing saved copy", k.warn
 		}
-		ui.Row().Style(s.Height(22), s.Padding(4, 16, 0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
+		// Over the page, not above it, so the page does not move as it
+		// comes and goes.
+		ui.Row().Style(s.Position(s.Absolute), s.Top(8), s.Right(12), s.ZIndex(10), s.MaxWidth(420), s.Height(24), s.Padding(0, 10),
+			s.Gap(6), s.Align(s.Center), s.Radius(12), s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.line),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: k.shadow})).Children(func() {
 			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col))
 			ui.Text(label).Style(s.FontSize(12), s.TextColor(k.textFaint))
 			if st.err != "" && !st.refreshing {

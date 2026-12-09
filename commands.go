@@ -58,8 +58,8 @@ var (
 	cmdLight   = command{Title: "Appearance: Light", Run: func(a *App) { a.setAppearance("light") }}
 	cmdDark    = command{Title: "Appearance: Dark", Run: func(a *App) { a.setAppearance("dark") }}
 	cmdSystem  = command{Title: "Appearance: System", Run: func(a *App) { a.setAppearance("") }}
-	cmdNext    = command{Title: "Next Tab", Accel: "Ctrl+Tab", Keys: "⌃⇥", Run: func(a *App) { a.cycleTab(1) }}
-	cmdPrev    = command{Title: "Previous Tab", Accel: "Ctrl+Shift+Tab", Keys: "⌃⇧⇥", Run: func(a *App) { a.cycleTab(-1) }}
+	cmdNext    = command{Title: "Next Tab", Accel: "CmdOrCtrl+Shift+]", Keys: "⇧⌘]", Run: func(a *App) { a.cycleTab(1) }}
+	cmdPrev    = command{Title: "Previous Tab", Accel: "CmdOrCtrl+Shift+[", Keys: "⇧⌘[", Run: func(a *App) { a.cycleTab(-1) }}
 )
 
 var paletteCommands = []*command{
@@ -117,6 +117,7 @@ func (a *App) menu() *mygo.Menu {
 			mygo.Separator(),
 			{Role: mygo.RoleToggleFullScreen},
 		}},
+		{Label: "Go", Submenu: []*mygo.MenuItem{item(&cmdBack), item(&cmdForward), mygo.Separator(), item(&cmdWork)}},
 		{Label: "Tabs", Submenu: tabs},
 		{Role: mygo.RoleWindowMenu},
 	})
@@ -152,8 +153,15 @@ func (a *App) shortcuts() {
 	bind(mod, ui.KeyF, &cmdSearch)
 	bind(mod, ui.KeyBackslash, &cmdSidebar)
 	bind(mod, ui.KeyComma, &cmdSettings)
-	ui.Shortcut(ui.Ctrl, ui.KeyTab, a.act(func() { a.cycleTab(1) }))
-	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab, a.act(func() { a.cycleTab(-1) }))
+	// Every way browsers switch tabs: Ctrl+Tab, which macOS may keep to
+	// move the focus, Shift with the brackets, and Option with the arrows.
+	next, prev := a.act(func() { a.cycleTab(1) }), a.act(func() { a.cycleTab(-1) })
+	ui.Shortcut(ui.Ctrl, ui.KeyTab, next)
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab, prev)
+	ui.Shortcut(mod|ui.Shift, ui.KeyBracketRight, next)
+	ui.Shortcut(mod|ui.Shift, ui.KeyBracketLeft, prev)
+	ui.Shortcut(mod|ui.Alt, ui.KeyRight, next)
+	ui.Shortcut(mod|ui.Alt, ui.KeyLeft, prev)
 	digits := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, key := range digits {
 		ui.Shortcut(mod, key, a.act(func() { a.showTab(i + 1) }))
