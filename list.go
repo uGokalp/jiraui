@@ -6,178 +6,281 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/jira"
 	"kite/internal/shelf"
 )
 
-func (a *App) listPage(c *ui.Context, k *colors, r *ui.Route, blurb, jql, path string) {
-	mine := path == "/work" || strings.Contains(jql, "assignee = currentUser()")
-	page := pageNum(r.Query("page"))
-	force := a.refreshPage
-	a.refreshPage = false
-	cp, e := a.loadSearchCached(jql, page, true, force)
-	a.freshBar(c, k, e)
-	issues := cp.page.Issues
-	groups := cp.groups
-	local := false
-	if len(e.Body) == 0 {
-		issues, groups = a.issuesFromIndexCached(jql)
-		local = len(issues) > 0
-	}
-	if blurb != "" && len(issues) > 0 {
-		ui.Text(c, blurb).FontSize(11).FontWeight(600).TextColor(k.textFaint).Padding(12, 16, 4, 16)
-	}
-	if len(issues) == 0 && e.Refreshing {
-		skeletons(c, k, 7)
-		return
-	}
-	if len(issues) == 0 && e.Err != nil {
-		a.errorState(c, k, e.Err)
-		return
-	}
-	if local && e.Err != nil && !e.Refreshing {
-		ui.Text(c, "Showing saved issues. "+explain(e.Err)).FontSize(12).TextColor(k.warn).Padding(4, 16, 0, 16)
-	}
-	a.groupedListGroups(c, k, groups, !mine)
-	if len(e.Body) > 0 {
-		a.pager(c, k, path, page, cp.page.Total, len(cp.page.Issues))
-	}
+// status is what a page tells of its data: whether it is on its way,
+// whether the site failed, and whether a copy shows meanwhile.
+type status struct {
+	refreshing bool
+	err        string
+	saved      bool
 }
 
-func (a *App) searchPage(c *ui.Context, k *colors, r *ui.Route) {
-	jql := r.Query("jql")
-	title := "Search"
-	blurb := "Issues matching this filter."
-	if jql == "" {
-		q := r.Query("q")
-		if q == "" {
-			r.Title("Search")
-			ui.Column(c).Padding(28, 24).Gap(8).Children(func() {
-				ui.Text(c, "Search Jira").FontSize(22).FontWeight(600).TextColor(k.text)
-				ui.Text(c, "Type in the field above, or press "+cmdPalette.Keys+" to jump to an issue you have already opened.").FontSize(13).TextColor(k.textMuted).MaxWidth(460)
-			})
+func statusOf(e shelf.Entry) status {
+	st := status{refreshing: e.Refreshing, saved: len(e.Body) > 0}
+	if e.Err != nil {
+		st.err = explain(e.Err)
+	}
+	return st
+}
+
+// shape is what a page shows besides its rows: rows, nothing yet, or an
+// error, with a note above the rows and the pager's numbers. A page is
+// made again only when its shape changes; its rows update in place.
+type shape struct {
+	kind              string
+	err, note         string
+	page, total, size int
+}
+
+// listRow is an issue row, or the header of a group of them, as plain
+// values, so a row is made again only when what it shows changes.
+type listRow struct {
+	key, header, category    string
+	count                    int
+	summary, priority        string
+	assignee, assigneeAvatar string
+}
+
+func issueRows(groups []issueGroup) []listRow {
+	var rows []listRow
+	for _, g := range groups {
+		if len(groups) > 1 {
+			rows = append(rows, listRow{key: g.headerKey, header: g.name, category: g.category, count: len(g.issues)})
+		}
+		for _, iss := range g.issues {
+			rows = append(rows, listRow{key: iss.Key, category: iss.StatusCategory, summary: iss.Summary, priority: iss.Priority,
+				assignee: assigneeLabel(iss), assigneeAvatar: iss.AssigneeAvatar})
+		}
+	}
+	return rows
+}
+
+type listData struct {
+	st    status
+	shape shape
+	rows  []listRow
+}
+
+var (
+	blurbStyle = s.Of(s.FontSize(11), s.FontWeight(600), s.TextColor(k.textFaint), s.Padding(12, 16, 4, 16))
+	emptyStyle = s.Of(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(18, 16))
+)
+
+func (a *App) listPage(r *ui.Route, blurb string, jql func() string, path string) {
+	data := ui.NewMemoFunc(func() listData {
+		a.watch()
+		q := jql()
+		page := pageNum(r.Query("page"))
+		cp, e := a.loadSearchCached(q, page, true, a.forced(r.Path()))
+		groups := cp.groups
+		issues := cp.page.Issues
+		local := false
+		if len(e.Body) == 0 {
+			issues, groups = a.issuesFromIndexCached(q)
+			local = len(issues) > 0
+		}
+		d := listData{st: statusOf(e), rows: issueRows(groups)}
+		switch {
+		case len(issues) == 0 && e.Refreshing:
+			d.shape.kind = "loading"
+		case len(issues) == 0 && e.Err != nil:
+			d.shape = shape{kind: "error", err: explain(e.Err)}
+		default:
+			d.shape.kind = "rows"
+			if local && e.Err != nil && !e.Refreshing {
+				d.shape.note = "Showing saved issues. " + explain(e.Err)
+			}
+			if len(e.Body) > 0 {
+				d.shape.page, d.shape.total, d.shape.size = page, cp.page.Total, len(cp.page.Issues)
+			}
+		}
+		return d
+	}, nil)
+	mine := func() bool { return path == "/work" || strings.Contains(jql(), "assignee = currentUser()") }
+	a.freshBar(func() status { return data.Get().st })
+	ui.DynamicOn(func() shape { return data.Get().shape }, func(sh shape) {
+		switch sh.kind {
+		case "loading":
+			skeletons(7)
+			return
+		case "error":
+			a.errorState(sh.err)
 			return
 		}
-		jql = textJQL(q)
-		title = q
-		blurb = "Matching summary, description and key."
-	}
-	r.Title(title)
-	loc := "/search?q=" + urlQuery(r.Query("q"))
-	if r.Query("jql") != "" {
-		loc = "/search?jql=" + urlQuery(r.Query("jql"))
-	}
-	a.listPage(c, k, r, blurb, jql, loc)
-}
-
-func (a *App) recentPage(c *ui.Context, k *colors) {
-	force := a.refreshPage
-	a.refreshPage = false
-	var issues []jira.Issue
-	var entry shelf.Entry
-	for _, key := range a.recent {
-		iss, e := a.issue(key, force)
-		if entry.Key == "" {
-			entry = e
+		if blurb != "" {
+			ui.Text(blurb).Style(blurbStyle)
 		}
-		if iss.Key == "" {
-			iss.Key = key
-			iss.Summary = "Opening " + key
+		if sh.note != "" {
+			ui.Text(sh.note).Style(s.FontSize(12), s.TextColor(k.warn), s.Padding(4, 16, 0, 16))
 		}
-		issues = append(issues, iss)
-	}
-	a.freshBar(c, k, entry)
-	ui.Text(c, "Issues you opened on this computer, newest first.").FontSize(11).FontWeight(600).TextColor(k.textFaint).Padding(12, 16, 4, 16)
-	if len(issues) == 0 {
-		ui.Text(c, "Nothing recent yet. Open an issue and it stays here.").FontSize(13).TextColor(k.textMuted).Padding(18, 20)
-		return
-	}
-	a.groupedList(c, k, issues)
+		a.issueList(func() []listRow { return data.Get().rows }, !ui.Untrack(mine))
+		if sh.total > 0 || sh.size > 0 {
+			a.pager(path, sh.page, sh.total, sh.size)
+		}
+	})
 }
 
-func (a *App) groupedList(c *ui.Context, k *colors, issues []jira.Issue) {
-	a.groupedListGroups(c, k, statusGroups(issues), true)
-}
-
-func (a *App) groupedListGroups(c *ui.Context, k *colors, groups []issueGroup, assignee bool) {
-	if len(groups) == 0 {
-		ui.Text(c, "No issues.").FontSize(13).TextColor(k.textMuted).Padding(18, 16)
-		return
-	}
-	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		for _, g := range groups {
-			if len(groups) > 1 {
-				ui.Row(c.Key(g.headerKey)).Height(32).Padding(8, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-					statusMark(c, k, g.category, ui.Color{})
-					ui.Text(c, g.name).FontSize(12).FontWeight(600).TextColor(k.textMuted)
-					ui.Text(c, strconv.Itoa(len(g.issues))).FontSize(12).TextColor(k.textFaint)
+func (a *App) searchPage(r *ui.Route) {
+	r.Title(func() string {
+		if q := r.Query("q"); q != "" && r.Query("jql") == "" {
+			return q
+		}
+		return "Search"
+	})
+	ui.DynamicOn(func() [2]string { return [2]string{r.Query("q"), r.Query("jql")} }, func(q [2]string) {
+		text, jql := q[0], q[1]
+		blurb := "Issues matching this filter."
+		loc := "/search?jql=" + urlQuery(jql)
+		if jql == "" {
+			if text == "" {
+				ui.Column().Style(s.Padding(28, 24), s.Gap(8)).Children(func() {
+					ui.Text("Search Jira").Style(s.FontSize(22), s.FontWeight(600), s.TextColor(k.text))
+					ui.Text("Type in the field above, or press "+cmdPalette.Keys+" to jump to an issue you have already opened.").
+						Style(s.FontSize(13), s.TextColor(k.textMuted), s.MaxWidth(460))
 				})
+				return
 			}
-			for i := range g.issues {
-				a.issueRow(c, k, g.issues[i], assignee)
-			}
+			jql = textJQL(text)
+			blurb = "Matching summary, description and key."
+			loc = "/search?q=" + urlQuery(text)
 		}
+		a.listPage(r, blurb, func() string { return jql }, loc)
 	})
 }
 
-func (a *App) issueRow(c *ui.Context, k *colors, iss jira.Issue, assignee bool) {
-	on := false
-	if t := a.tab(); t != nil && t.issue == iss.Key {
-		on = true
-	}
-	row := ui.Row(c.Key(iss.Key)).Height(36).Margin(1, 8).Padding(0, 8).Gap(8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	ink, faint := k.text, k.textFaint
-	markInk := ui.Color{}
-	if on {
-		row.Background(k.accent)
-		ink = c.Theme().AccentText
-		faint = ink.Alpha(0.82)
-		markInk = ink
-	} else if row.Hovered() {
-		row.Background(k.hover)
-	}
-	row.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item("Open").Chosen() {
-			a.openIssue(iss.Key, false)
+func (a *App) recentPage(r *ui.Route) {
+	data := ui.NewMemoFunc(func() listData {
+		a.watch()
+		force := a.forced(r.Path())
+		var issues []jira.Issue
+		var entry shelf.Entry
+		for _, key := range a.recent {
+			iss, e := a.issue(key, force)
+			if entry.Key == "" {
+				entry = e
+			}
+			if iss.Key == "" {
+				iss.Key = key
+				iss.Summary = "Opening " + key
+			}
+			issues = append(issues, iss)
 		}
-		if m.Item("Open in New Tab").Chosen() {
-			a.openIssue(iss.Key, true)
-		}
-		if m.Item("Copy Key").Chosen() {
-			a.services.WriteClipboard(iss.Key)
-		}
+		return listData{st: statusOf(entry), rows: issueRows(statusGroups(issues))}
+	}, nil)
+	a.freshBar(func() status { return data.Get().st })
+	ui.Text("Issues you opened on this computer, newest first.").Style(blurbStyle)
+	ui.Show(func() bool { return len(data.Get().rows) > 0 }, func() {
+		a.issueList(func() []listRow { return data.Get().rows }, true)
+	}, func() {
+		ui.Text("Nothing recent yet. Open an issue and it stays here.").Style(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(18, 20))
 	})
-	mods := row.ClickModifiers()
-	if row.Clicked() {
-		newTab := mods&ui.Cmd != 0 || mods&ui.Ctrl != 0
-		a.openIssue(iss.Key, newTab)
+}
+
+func (a *App) issueList(rows func() []listRow, assignee bool) {
+	selected := ui.NewMemo(func() string {
+		a.watch()
+		if t := a.tab(); t != nil {
+			return t.issue
+		}
+		return ""
+	})
+	ui.Show(func() bool { return len(rows()) > 0 }, func() {
+		ui.List(rows, func(r listRow) string { return r.key }, func(r listRow, _ ui.ListRow) {
+			if r.header != "" {
+				ui.Row().Style(s.Height(32), s.Padding(8, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
+					statusMark(r.category, nil)
+					ui.Text(r.header).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(k.textMuted))
+					ui.Text(strconv.Itoa(r.count)).Style(s.FontSize(12), s.TextColor(k.textFaint))
+				})
+				return
+			}
+			a.issueRow(r, assignee, func() bool { return selected.Get() == r.key })
+		}).Style(s.Grow(1), s.MinHeight(0))
+	}, func() {
+		ui.Text("No issues.").Style(emptyStyle)
+	})
+}
+
+func (a *App) issueRow(r listRow, assignee bool, on func() bool) {
+	ink := func() s.Color {
+		if on() {
+			return s.Palette.AccentText
+		}
+		return s.Color{}
 	}
+	row := ui.Row().Style(s.Height(36), s.Margin(1, 8), s.Padding(0, 8), s.Gap(8), s.Radius(7), s.Align(s.Center),
+		s.Cursor(s.CursorPointer), quick, s.Dynamic(func() s.Attr {
+			if on() {
+				return s.Of(s.Background(k.accent), s.TextColor(s.Palette.AccentText))
+			}
+			return s.Of(s.TextColor(k.text), s.Hover(s.Background(k.hover)))
+		}))
+	a.issueMenu(row, r.key, r.summary)
+	row.OnClick(a.act(func() { a.openIssue(r.key, newTabClick()) }))
 	row.Children(func() {
-		statusMark(c, k, iss.StatusCategory, markInk)
-		ui.Text(c, iss.Key).FontSize(12).FontWeight(500).TextColor(faint).Shrink(0).MinWidth(72).FontFeatures("tnum")
-		ui.Text(c, iss.Summary).FontSize(13).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if iss.Priority != "" {
-			ui.Icon(c, priorityIcon(iss.Priority)).Size(13, 13).TextColor(priorityColor(k, iss.Priority)).Shrink(0)
+		statusMark(r.category, ink)
+		ui.Text(r.key).Style(s.FontSize(12), s.FontWeight(500), s.NoShrink(true), s.MinWidth(72), s.FontFeatures("tnum"), s.Dynamic(func() s.Attr {
+			if on() {
+				return s.TextColor(s.Palette.AccentText.Alpha(0.82))
+			}
+			return s.TextColor(k.textFaint)
+		}))
+		ui.Text(r.summary).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		if r.priority != "" {
+			ui.Icon(priorityIcon(r.priority)).Style(s.Width(13), s.Height(13), s.TextColor(priorityColor(r.priority)), s.NoShrink(true))
 		}
 		if assignee {
-			ui.Avatar(c, assigneeLabel(iss), a.avatar(iss.AssigneeAvatar)).Shrink(0)
+			a.avatarOf(r.assignee, r.assigneeAvatar, 0)
+		}
+	})
+}
+
+// issueMenu is the context menu of an element showing an issue.
+func (a *App) issueMenu(el ui.Element, key, summary string) {
+	el.ContextMenu(func(m *ui.Menu) {
+		m.Item("Open").OnClick(a.act(func() { a.openIssue(key, false) }))
+		m.Item("Open in New Tab").OnClick(a.act(func() { a.openIssue(key, true) }))
+		m.Separator()
+		m.Item("Copy Key").OnClick(func() { a.writeClipboard(key) })
+		if summary != "" {
+			m.Item("Copy Summary").OnClick(func() { a.writeClipboard(summary) })
+		}
+	})
+}
+
+// newTabClick reports whether the click going on asks for a new tab.
+func newTabClick() bool {
+	return ui.Current().Modifiers()&(ui.Cmd|ui.Ctrl) != 0
+}
+
+// avatarOf is a person's picture, or their initials until it downloads.
+func (a *App) avatarOf(name, raw string, size float32) {
+	ui.DynamicOn(func() *ui.Bitmap { a.watch(); return a.avatar(raw) }, func(bm *ui.Bitmap) {
+		av := ui.Avatar(name, bm).Style(s.NoShrink(true))
+		if size > 0 {
+			av.Style(s.Width(size), s.Height(size), s.Radius(size/2))
 		}
 	})
 }
 
 // statusMark is the small circle a list uses for a status: an outline
 // while it is waiting, a ring with a core while it is underway, filled
-// when it is done.
-func statusMark(c *ui.Context, k *colors, category string, ink ui.Color) {
-	fg, _ := statusColors(k, category, "")
-	if ink.A != 0 {
-		fg = ink
-	}
-	mark := ui.Box(c).Size(14, 14).Shrink(0)
+// when it is done. ink, when set, colors it in place of the status.
+func statusMark(category string, ink func() s.Color) {
+	mark := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true))
 	mark.Draw(func(p *ui.Painter, r ui.Rect) {
+		fg, _ := statusColors(category, "")
+		if ink != nil {
+			if c := ui.Untrack(ink); c.IsSet() {
+				fg = c
+			}
+		}
 		inset := float32(1.25)
 		box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
 		rad := box.W / 2
@@ -185,13 +288,19 @@ func statusMark(c *ui.Context, k *colors, category string, ink ui.Color) {
 		case "done":
 			p.Fill(box, fg, rad)
 		case "indeterminate":
-			p.Stroke(box, fg, rad, 1.4)
+			p.Border(box, fg, 1.4, rad)
 			core := box.W * 0.42
 			p.Fill(ui.Rect{X: box.X + (box.W-core)/2, Y: box.Y + (box.H-core)/2, W: core, H: core}, fg, core/2)
 		default:
-			p.Stroke(box, fg, rad, 1.4)
+			p.Border(box, fg, 1.4, rad)
 		}
 	})
+	if ink != nil {
+		ui.Effect(func() {
+			ink()
+			mark.Repaint()
+		})
+	}
 }
 
 func typeIcon(kind string) *ui.SVG {
@@ -220,90 +329,78 @@ func priorityIcon(p string) *ui.SVG {
 	}
 }
 
-func lozenge(c *ui.Context, text string, fg, bg ui.Color) {
+func lozenge(text string, fg, bg s.Color) {
 	if text == "" {
 		return
 	}
-	ui.Text(c, text).FontSize(11).FontWeight(650).TextColor(fg).Padding(3, 8).Radius(10).Background(bg).Shrink(0)
+	ui.Text(text).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(fg), s.Padding(3, 8), s.Radius(10), s.Background(bg), s.NoShrink(true))
 }
 
-func (a *App) freshBar(c *ui.Context, k *colors, e shelf.Entry) {
-	if !e.Refreshing && e.Err == nil {
-		return
-	}
-	label := "Updating"
-	col := k.accent
-	if !e.Refreshing {
-		label = "Showing saved copy"
-		col = k.warn
-		if len(e.Body) == 0 {
+// freshBar says a page is updating, or that it shows a saved copy because
+// the site failed.
+func (a *App) freshBar(st func() status) {
+	ui.DynamicOn(st, func(st status) {
+		if !st.refreshing && st.err == "" {
 			return
 		}
-	}
-	ui.Row(c).Height(22).Padding(4, 16, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(col)
-		ui.Text(c, label).FontSize(12).TextColor(k.textFaint)
-		if e.Err != nil && e.Refreshing == false {
-			ui.Text(c, explain(e.Err)).FontSize(12).TextColor(k.textMuted).Shrink(1).SingleLine().Ellipsis("…")
+		label, col := "Updating", k.accent
+		if !st.refreshing {
+			if !st.saved {
+				return
+			}
+			label, col = "Showing saved copy", k.warn
+		}
+		ui.Row().Style(s.Height(22), s.Padding(4, 16, 0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col))
+			ui.Text(label).Style(s.FontSize(12), s.TextColor(k.textFaint))
+			if st.err != "" && !st.refreshing {
+				ui.Text(st.err).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Shrink(1), s.SingleLine(true), s.Ellipsis("…"))
+			}
+		})
+	})
+}
+
+func skeletons(n int) {
+	pulse := ui.Loop(900*time.Millisecond, ui.EaseInOut)
+	ui.Column().Style(s.Padding(8, 18), s.Gap(14)).Children(func() {
+		for range n {
+			ui.Box().Style(s.Height(14), s.Radius(7), s.MaxWidth(420), s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				return s.Background(k.textFaint.Alpha(0.25 + 0.2*pulse.Get()))
+			}))
 		}
 	})
 }
 
-func skeletons(c *ui.Context, k *colors, n int) {
-	ui.Column(c).Padding(8, 18).Gap(14).Children(func() {
-		for i := 0; i < n; i++ {
-			bar := ui.Box(c.Key(i)).Height(14).Radius(7).MaxWidth(420)
-			pulse := float32(0.25 + 0.2*bar.Loop("pulse", 900*time.Millisecond, ui.EaseInOut))
-			bar.Background(k.textFaint.Alpha(pulse))
-		}
+func (a *App) errorState(msg string) {
+	ui.Column().Style(s.Padding(28, 24), s.Gap(10)).Children(func() {
+		ui.Text("Couldn't reach Jira").Style(s.FontSize(18), s.FontWeight(650), s.TextColor(k.text))
+		ui.Text(msg).Style(s.FontSize(13), s.TextColor(k.textMuted), s.MaxWidth(480))
+		ui.Button("Try again").OnClick(a.act(a.refresh))
 	})
 }
 
-func (a *App) errorState(c *ui.Context, k *colors, err error) {
-	ui.Column(c).Padding(28, 24).Gap(10).Children(func() {
-		ui.Text(c, "Couldn't reach Jira").FontSize(18).FontWeight(650).TextColor(k.text)
-		ui.Text(c, explain(err)).FontSize(13).TextColor(k.textMuted).MaxWidth(480)
-		if ui.Button(c, "Try again").Clicked() {
-			a.refreshPage = true
-		}
-	})
-}
-
-func (a *App) pager(c *ui.Context, k *colors, path string, page, total, issueCount int) {
-	if total <= 0 && issueCount == 0 {
-		return
-	}
+func (a *App) pager(path string, page, total, issueCount int) {
 	pages := 1
 	if total > 0 {
 		pages = (total + pageSize - 1) / pageSize
 	}
-	from := (page-1)*pageSize + 1
-	to := page * pageSize
-	if to > total {
-		to = total
-	}
+	from, to := (page-1)*pageSize+1, min(page*pageSize, total)
 	if total == 0 {
 		from, to = 0, 0
 	}
-	ui.Row(c).Height(footerH).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(k.line).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d–%d of %d", from, to, total)).FontSize(12).TextColor(k.textMuted).Grow(1)
+	ui.Row().Style(s.Height(footerH), s.NoShrink(true), s.Padding(0, 16), s.Gap(8), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(k.line)).Children(func() {
+		ui.Text(fmt.Sprintf("%d–%d of %d", from, to, total)).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Grow(1))
 		if pages <= 1 {
 			return
 		}
-		if ui.Button(c, "Previous page").Disabled(page <= 1).Clicked() {
-			a.pushPage(path, page-1)
-		}
-		if ui.Button(c, "Next page").Disabled(page >= pages).Clicked() {
-			a.pushPage(path, page+1)
-		}
+		ui.Button("Previous page").Disabled(page <= 1).OnClick(a.act(func() { a.pushPage(path, page-1) }))
+		ui.Button("Next page").Disabled(page >= pages).OnClick(a.act(func() { a.pushPage(path, page+1) }))
 	})
 }
 
 func (a *App) pushPage(path string, page int) {
-	t := a.tab()
-	if t == nil {
-		return
+	if t := a.tab(); t != nil {
+		t.Router.Push(withPage(path, page))
+		a.save()
 	}
-	t.Router.Push(withPage(path, page))
-	a.save()
 }

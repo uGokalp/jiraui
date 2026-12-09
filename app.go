@@ -114,12 +114,17 @@ type jqlKeyCache struct {
 }
 
 // App is the window: the site, the shelf in front of it, and the tabs.
+//
+// The view reads the app's plain fields in bindings that also read rev,
+// and everything that changes them, a handler or data arriving, ends in
+// changed, which bumps rev on the main thread.
 type App struct {
-	win      *mygo.Window
-	services ui.Services
-	ctx      context.Context
-	cancel   context.CancelFunc
-	dataDir  string
+	win     *mygo.Window
+	uictx   *ui.Context
+	rev     *ui.Signal[uint64]
+	ctx     context.Context
+	cancel  context.CancelFunc
+	dataDir string
 
 	client *jira.Client
 	shelf  *shelf.Shelf
@@ -136,12 +141,11 @@ type App struct {
 	appearance                  string
 	sideW                       float32
 	sideHidden                  bool
-	focusContent                bool
 	updatesOn                   bool
 	cliWrites                   bool
 	hidden                      map[string]hiddenItems
 	hiddenRev                   uint64
-	sideQuery                   string
+	sideQuery                   *ui.Signal[string]
 	md                          *markdown.Options
 	folded                      []string
 	avatars                     map[string]avatarBitmap
@@ -154,27 +158,28 @@ type App struct {
 	active int
 	recent []string
 
-	projectsOpen bool
-	sprintsOpen  bool
-	filtersOpen  bool
+	projectsOpen, sprintsOpen, filtersOpen *ui.Signal[bool]
 
-	paletteOpen  bool
-	paletteQuery string
-	paletteSel   int
+	paletteOpen  *ui.Signal[bool]
+	paletteQuery *ui.Signal[string]
+	paletteSel   *ui.Signal[int]
 
-	searchText  string
-	focusSearch bool
-	refreshPage bool
+	searchText *ui.Signal[string]
+	search     ui.Element
+	content    ui.Element
+	// forcePath is the page a refresh asked for: the page of that path
+	// reads its data again from the site, once.
+	forcePath string
 
-	draftURL, draftUser, draftSecret, draftCA, draftAuth string
-	draftLanes                                           int
-	drafting                                             bool
-	authIdx                                              int
-	appearIdx                                            int
-	formErr                                              string
-	busy                                                 bool
-	dbNotice                                             string
-	connectGen                                           int
+	draftURL, draftUser, draftSecret, draftCA *ui.Signal[string]
+	draftAuth                                 string
+	draftLanes                                int
+	drafting                                  bool
+	authIdx, appearIdx                        *ui.Signal[int]
+	formErr                                   string
+	busy                                      bool
+	dbNotice                                  string
+	connectGen                                int
 
 	svcMu sync.Mutex
 	names map[string]string
@@ -207,9 +212,13 @@ type Tab struct {
 func newApp(dir string) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
-		ctx: ctx, cancel: cancel, dataDir: dir,
+		ctx: ctx, cancel: cancel, dataDir: dir, rev: ui.NewSignal(uint64(0)),
 		lanes: 4, sideW: 248, auth: "bearer",
-		projectsOpen: true, sprintsOpen: true, filtersOpen: true,
+		projectsOpen: ui.NewSignal(true), sprintsOpen: ui.NewSignal(true), filtersOpen: ui.NewSignal(true),
+		paletteOpen: ui.NewSignal(false), paletteQuery: ui.NewSignal(""), paletteSel: ui.NewSignal(0),
+		searchText: ui.NewSignal(""), sideQuery: ui.NewSignal(""),
+		draftURL: ui.NewSignal(""), draftUser: ui.NewSignal(""), draftSecret: ui.NewSignal(""), draftCA: ui.NewSignal(""),
+		authIdx: ui.NewSignal(0), appearIdx: ui.NewSignal(0),
 		seen:       map[string]int{},
 		names:      map[string]string{},
 		decoded:    map[string]decodedEntry{},
@@ -233,11 +242,16 @@ func (a *App) tab() *Tab {
 
 func (a *App) ui(fn func()) {
 	if a.win != nil {
-		a.win.Update(fn)
+		a.win.Update(func() {
+			fn()
+			a.changed()
+		})
 		return
 	}
-	fn()
-	a.services.Invalidate()
+	a.post(func() {
+		fn()
+		a.changed()
+	})
 }
 
 func (a *App) read(key string, fresh time.Duration, foreground, force bool, fetch shelf.Fetch) shelf.Entry {
@@ -834,17 +848,58 @@ func (a *App) swap(client *jira.Client, file string) {
 	a.loadServer(false)
 }
 
-func (a *App) setServices(s ui.Services) {
+func (a *App) setContext(c *ui.Context) {
 	a.svcMu.Lock()
-	a.services = s
+	a.uictx = c
 	a.svcMu.Unlock()
 }
 
-func (a *App) invalidate() {
+func (a *App) context() *ui.Context {
 	a.svcMu.Lock()
-	s := a.services
-	a.svcMu.Unlock()
-	s.Invalidate()
+	defer a.svcMu.Unlock()
+	return a.uictx
+}
+
+// post runs fn on the main thread, or now when no window shows yet.
+func (a *App) post(fn func()) {
+	if c := a.context(); c != nil {
+		c.Post(fn)
+		return
+	}
+	fn()
+}
+
+// changed shows what the app's fields hold now. It runs on the main
+// thread; invalidate is for other goroutines.
+func (a *App) changed() { a.rev.Set(a.rev.Peek() + 1) }
+
+// watch makes the binding calling it run again when the app changes.
+func (a *App) watch() { a.rev.Get() }
+
+// act is a handler that changes the app and shows it.
+func (a *App) act(fn func()) func() {
+	return func() {
+		fn()
+		a.changed()
+	}
+}
+
+func (a *App) invalidate() {
+	if c := a.context(); c != nil {
+		c.Post(a.changed)
+	}
+}
+
+func (a *App) writeClipboard(text string) {
+	if c := a.context(); c != nil {
+		c.WriteClipboard(text)
+	}
+}
+
+func (a *App) openURL(u string) {
+	if c := a.context(); c != nil {
+		c.OpenURL(u)
+	}
 }
 
 func (a *App) useSample() { a.swap(jira.SampleClient(), site.SampleFile) }
@@ -1255,9 +1310,9 @@ func (a *App) noteRecent(key string) {
 }
 
 func (a *App) openPalette() {
-	a.paletteOpen = true
-	a.paletteQuery = ""
-	a.paletteSel = 0
+	a.paletteQuery.Set("")
+	a.paletteSel.Set(0)
+	a.paletteOpen.Set(true)
 }
 
 func (a *App) toggleSlow() {
@@ -1279,27 +1334,30 @@ func (a *App) setAppearance(v string) {
 }
 
 func (a *App) prepareDrafts() {
-	a.draftURL, a.draftUser, a.draftCA = a.baseURL, a.user, a.caFile
+	a.draftURL.Set(a.baseURL)
+	a.draftUser.Set(a.user)
+	a.draftCA.Set(a.caFile)
 	a.draftAuth = a.auth
 	if a.draftAuth == "" {
 		a.draftAuth = "bearer"
 	}
-	a.draftSecret = ""
+	a.draftSecret.Set("")
 	a.draftLanes = a.lanes
 	if a.draftLanes < 1 {
 		a.draftLanes = 4
 	}
-	a.authIdx = 0
+	auth := 0
 	if a.draftAuth == "basic" {
-		a.authIdx = 1
+		auth = 1
 	}
+	a.authIdx.Set(auth)
 	switch a.appearance {
 	case "light":
-		a.appearIdx = 1
+		a.appearIdx.Set(1)
 	case "dark":
-		a.appearIdx = 2
+		a.appearIdx.Set(2)
 	default:
-		a.appearIdx = 0
+		a.appearIdx.Set(0)
 	}
 	a.drafting = true
 }
@@ -1310,12 +1368,12 @@ func (a *App) connect() {
 	}
 	a.busy = true
 	a.formErr = ""
-	base := strings.TrimSpace(a.draftURL)
-	auth := a.draftAuth
-	if auth == "" {
-		auth = "bearer"
+	base := strings.TrimSpace(a.draftURL.Peek())
+	auth := "bearer"
+	if a.authIdx.Peek() == 1 {
+		auth = "basic"
 	}
-	user, secret, ca := strings.TrimSpace(a.draftUser), a.draftSecret, strings.TrimSpace(a.draftCA)
+	user, secret, ca := strings.TrimSpace(a.draftUser.Peek()), a.draftSecret.Peek(), strings.TrimSpace(a.draftCA.Peek())
 	if secret == "" {
 		secret = a.secret
 	}

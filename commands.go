@@ -31,7 +31,7 @@ var (
 			a.closeTab(t)
 		}
 	}}
-	cmdRefresh = command{Title: "Refresh", Accel: "CmdOrCtrl+R", Keys: "⌘R", Run: func(a *App) { a.refreshPage = true }}
+	cmdRefresh = command{Title: "Refresh", Accel: "CmdOrCtrl+R", Keys: "⌘R", Run: func(a *App) { a.refresh() }}
 	cmdBack    = command{Title: "Back", Accel: "CmdOrCtrl+[", Keys: "⌘[", Run: func(a *App) {
 		if t := a.tab(); t != nil {
 			t.Router.Back()
@@ -42,7 +42,7 @@ var (
 			t.Router.Forward()
 		}
 	}}
-	cmdSearch  = command{Title: "Search Issues", Accel: "CmdOrCtrl+F", Keys: "⌘F", Run: func(a *App) { a.focusSearch = true }}
+	cmdSearch  = command{Title: "Search Issues", Accel: "CmdOrCtrl+F", Keys: "⌘F", Run: func(a *App) { a.search.Focus() }}
 	cmdSidebar = command{Title: "Toggle Sidebar", Accel: "CmdOrCtrl+\\", Keys: "⌘\\", Run: func(a *App) {
 		a.sideHidden = !a.sideHidden
 		a.save()
@@ -122,39 +122,40 @@ func (a *App) menu() *mygo.Menu {
 	})
 }
 
-func (a *App) shortcuts(c *ui.Context) {
-	// Menus own these on a real Mac. The view also listens so a tester,
-	// and a window whose menu did not take the key, still runs them.
-	bind := func(mods ui.Modifiers, key ui.Key, cmd *command) {
-		if c.Shortcut(mods, key) {
-			cmd.Run(a)
-		}
-	}
+// shortcuts runs the commands from the keyboard. Menus own these on a
+// real Mac; the view also listens so a tester, and a window whose menu did
+// not take the key, still runs them.
+func (a *App) shortcuts() {
 	mod := ui.Cmd
 	if runtime.GOOS != "darwin" {
 		mod = ui.Ctrl
 	}
-	if !a.paletteOpen {
-		bind(mod, ui.KeyK, &cmdPalette)
-		bind(mod, ui.KeyT, &cmdNewTab)
-		bind(mod, ui.KeyW, &cmdCloseTab)
-		bind(mod, ui.KeyR, &cmdRefresh)
-		bind(mod, ui.KeyF, &cmdSearch)
-		bind(mod, ui.KeyBackslash, &cmdSidebar)
-		bind(mod, ui.KeyComma, &cmdSettings)
-	} else if c.Shortcut(mod, ui.KeyK) {
-		a.paletteOpen = false
+	bind := func(mods ui.Modifiers, key ui.Key, cmd *command) {
+		ui.Shortcut(mods, key, func() {
+			if a.paletteOpen.Peek() {
+				return
+			}
+			cmd.Run(a)
+			a.changed()
+		})
 	}
-	if c.Shortcut(ui.Ctrl, ui.KeyTab) {
-		a.cycleTab(1)
-	}
-	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) {
-		a.cycleTab(-1)
-	}
+	ui.Shortcut(mod, ui.KeyK, func() {
+		if a.paletteOpen.Peek() {
+			a.paletteOpen.Set(false)
+			return
+		}
+		a.openPalette()
+	})
+	bind(mod, ui.KeyT, &cmdNewTab)
+	bind(mod, ui.KeyW, &cmdCloseTab)
+	bind(mod, ui.KeyR, &cmdRefresh)
+	bind(mod, ui.KeyF, &cmdSearch)
+	bind(mod, ui.KeyBackslash, &cmdSidebar)
+	bind(mod, ui.KeyComma, &cmdSettings)
+	ui.Shortcut(ui.Ctrl, ui.KeyTab, a.act(func() { a.cycleTab(1) }))
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab, a.act(func() { a.cycleTab(-1) }))
 	digits := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, key := range digits {
-		if c.Shortcut(mod, key) {
-			a.showTab(i + 1)
-		}
+		ui.Shortcut(mod, key, a.act(func() { a.showTab(i + 1) }))
 	}
 }

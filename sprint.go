@@ -4,71 +4,82 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/jira"
 	"kite/internal/shelf"
 )
 
-func (a *App) boardPage(c *ui.Context, k *colors, r *ui.Route) {
+type boardData struct {
+	st      status
+	shape   shape
+	sprints []jira.Sprint
+}
+
+func (a *App) boardPage(r *ui.Route) {
 	id, _ := strconv.Atoi(r.Param("id"))
-	force := a.refreshPage
-	a.refreshPage = false
-	sprints, e := a.sprints(id, force)
-	name := a.names["board:"+strconv.Itoa(id)]
-	if name == "" {
-		name = "Board"
+	name := func() string {
+		a.watch()
+		if n := a.names["board:"+strconv.Itoa(id)]; n != "" {
+			return n
+		}
+		return "Board"
 	}
 	r.Title(name)
-	a.freshBar(c, k, e)
-	ui.Column(c).Padding(16, 20, 0, 20).Gap(4).Children(func() {
-		ui.Text(c, name).FontSize(20).FontWeight(680).TextColor(k.text)
-		ui.Text(c, "Sprints on this board. The active one is the board you usually want.").FontSize(13).TextColor(k.textMuted)
+	data := ui.NewMemoFunc(func() boardData {
+		a.watch()
+		sprints, e := a.sprints(id, a.forced(r.Path()))
+		d := boardData{st: statusOf(e), sprints: sprints}
+		switch {
+		case len(sprints) == 0 && e.Refreshing:
+			d.shape.kind = "loading"
+		case len(sprints) == 0 && e.Err != nil:
+			d.shape = shape{kind: "error", err: explain(e.Err)}
+		default:
+			d.shape.kind = "rows"
+		}
+		return d
+	}, nil)
+	a.freshBar(func() status { return data.Get().st })
+	ui.Column().Style(s.Padding(16, 20, 0, 20), s.Gap(4)).Children(func() {
+		ui.Text(name).Style(s.FontSize(20), s.FontWeight(680), s.TextColor(k.text))
+		ui.Text("Sprints on this board. The active one is the board you usually want.").Style(s.FontSize(13), s.TextColor(k.textMuted))
 	})
-	if len(sprints) == 0 && e.Refreshing {
-		skeletons(c, k, 4)
-		return
-	}
-	if len(sprints) == 0 && e.Err != nil {
-		a.errorState(c, k, e.Err)
-		return
-	}
-	ui.Scroll(c).Grow(1).MinHeight(0).Padding(8, 12, 20, 12).Children(func() {
-		ui.Column(c).Gap(8).Children(func() {
-			for _, s := range sprints {
-				a.sprintRow(c, k, s)
-			}
+	ui.DynamicOn(func() shape { return data.Get().shape }, func(sh shape) {
+		switch sh.kind {
+		case "loading":
+			skeletons(4)
+			return
+		case "error":
+			a.errorState(sh.err)
+			return
+		}
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(8, 12, 20, 12)).Children(func() {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				ui.For(func() []jira.Sprint { return data.Get().sprints }, func(sp jira.Sprint) int { return sp.ID }, a.sprintRow)
+			})
 		})
 	})
 }
 
-func (a *App) sprintRow(c *ui.Context, k *colors, s jira.Sprint) {
-	row := ui.Row(c.Key(s.ID)).Padding(12, 14).Gap(12).Radius(12).AlignItems(ui.Center).
-		Background(k.card).Border(1, k.cardBorder).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(k.card.Alpha(1))
-		row.Border(1, k.accent.Alpha(0.45))
-	}
-	row.Transition(ui.ElementTransition{Colors: true, Duration: 140 * time.Millisecond})
-	if row.Clicked() {
-		if t := a.tab(); t != nil {
-			t.Router.Push("/sprint/" + strconv.Itoa(s.ID))
-			a.save()
-		}
-	}
-	row.Children(func() {
-		ui.Icon(c, icon("kanban")).Size(16, 16).TextColor(k.accent)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, s.Name).FontSize(14).FontWeight(640).TextColor(k.text)
-			if s.Goal != "" {
-				ui.Text(c, s.Goal).FontSize(12).TextColor(k.textMuted).SingleLine().Ellipsis("…")
-			}
+func (a *App) sprintRow(sp jira.Sprint) {
+	ui.Row().Style(s.Padding(12, 14), s.Gap(12), s.Radius(12), s.Align(s.Center), s.Background(k.card),
+		s.BorderWidth(1), s.BorderColor(k.cardBorder), s.Cursor(s.CursorPointer), quick,
+		s.Hover(s.BorderColor(k.accent.Alpha(0.45)))).
+		OnClick(a.act(func() { a.goTo("/sprint/" + strconv.Itoa(sp.ID)) })).
+		Children(func() {
+			ui.Icon(icon("kanban")).Style(s.Width(16), s.Height(16), s.TextColor(k.accent))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(sp.Name).Style(s.FontSize(14), s.FontWeight(640), s.TextColor(k.text))
+				if sp.Goal != "" {
+					ui.Text(sp.Goal).Style(s.FontSize(12), s.TextColor(k.textMuted), oneLine)
+				}
+			})
+			fg, bg := statusColors(sprintCategory(sp.State), sp.State)
+			lozenge(sprintLabel(sp.State), fg, bg)
 		})
-		fg, bg := statusColors(k, sprintCategory(s.State), s.State)
-		lozenge(c, sprintLabel(s.State), fg, bg)
-	})
 }
 
 func sprintCategory(state string) string {
@@ -95,52 +106,75 @@ func sprintLabel(state string) string {
 	}
 }
 
-func (a *App) sprintPage(c *ui.Context, k *colors, r *ui.Route) {
+type sprintData struct {
+	name, goal, state string
+	st                status
+	shape             shape
+	cols              []column
+}
+
+func (a *App) sprintPage(r *ui.Route) {
 	id, _ := strconv.Atoi(r.Param("id"))
-	force := a.refreshPage
-	a.refreshPage = false
-	// Warm the sprint list so the title and goal are on hand. The board id
-	// is unknown until a board fetch has run; the sidebar already asks for it.
-	cb, _ := a.boardsCached(false)
-	for i, bid := range cb.ids {
-		if a.boardFollowed(bid) {
-			a.sprintsByKey(bid, cb.sprintKeys[i], force)
+	data := ui.NewMemoFunc(func() sprintData {
+		a.watch()
+		force := a.forced(r.Path())
+		// Warm the sprint list so the title and goal are on hand. The board id
+		// is unknown until a board fetch has run; the sidebar already asks for it.
+		cb, _ := a.boardsCached(false)
+		for i, bid := range cb.ids {
+			if a.boardFollowed(bid) {
+				a.sprintsByKey(bid, cb.sprintKeys[i], force)
+			}
 		}
-	}
-	a.mySprintsCached(force)
-	a.sprintMetaCached(id, force)
-	info := a.sprintInfo[id]
-	name := info.name
-	if name == "" {
-		name = a.names["sprint:"+strconv.Itoa(id)]
-	}
-	if name == "" {
-		name = "Sprint"
-	}
-	r.Title(name)
-	goal, state := info.goal, info.state
-	cs, e := a.loadSprintCached(id, 1, force)
-	a.freshBar(c, k, e)
-	if goal != "" || state != "" {
-		ui.Row(c).Padding(12, 16, 4, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+		a.mySprintsCached(force)
+		a.sprintMetaCached(id, force)
+		info := a.sprintInfo[id]
+		d := sprintData{name: info.name, goal: info.goal, state: info.state}
+		if d.name == "" {
+			d.name = a.names["sprint:"+strconv.Itoa(id)]
+		}
+		if d.name == "" {
+			d.name = "Sprint"
+		}
+		cs, e := a.loadSprintCached(id, 1, force)
+		d.st, d.cols = statusOf(e), cs.cols
+		switch {
+		case len(cs.page.Issues) == 0 && e.Refreshing:
+			d.shape.kind = "loading"
+		case len(cs.page.Issues) == 0 && e.Err != nil:
+			d.shape = shape{kind: "error", err: explain(e.Err)}
+		default:
+			d.shape = shape{kind: "board", page: e.Rev, size: len(cs.page.Issues)}
+		}
+		return d
+	}, nil)
+	r.Title(func() string { return data.Get().name })
+	a.freshBar(func() status { return data.Get().st })
+	ui.DynamicOn(func() [2]string { d := data.Get(); return [2]string{d.state, d.goal} }, func(v [2]string) {
+		state, goal := v[0], v[1]
+		if goal == "" && state == "" {
+			return
+		}
+		ui.Row().Style(s.Padding(12, 16, 4, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 			if state != "" {
-				fg, bg := statusColors(k, sprintCategory(state), state)
-				lozenge(c, sprintLabel(state), fg, bg)
+				fg, bg := statusColors(sprintCategory(state), state)
+				lozenge(sprintLabel(state), fg, bg)
 			}
 			if goal != "" {
-				ui.Text(c, goal).FontSize(13).TextColor(k.textMuted).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+				ui.Text(goal).Style(s.FontSize(13), s.TextColor(k.textMuted), s.Shrink(1), s.MinWidth(0), oneLine)
 			}
 		})
-	}
-	if len(cs.page.Issues) == 0 && e.Refreshing {
-		skeletons(c, k, 4)
-		return
-	}
-	if len(cs.page.Issues) == 0 && e.Err != nil {
-		a.errorState(c, k, e.Err)
-		return
-	}
-	a.boardColumns(c, k, cs.cols)
+	})
+	ui.DynamicOn(func() shape { return data.Get().shape }, func(sh shape) {
+		switch sh.kind {
+		case "loading":
+			skeletons(4)
+		case "error":
+			a.errorState(sh.err)
+		default:
+			a.boardColumns(data.Peek().cols)
+		}
+	})
 }
 
 func (a *App) knownBoards() []int {
@@ -153,25 +187,25 @@ func (a *App) sprintMeta(id int) (goal, state string) {
 	return info.goal, info.state
 }
 
-func (a *App) board(c *ui.Context, k *colors, issues []jira.Issue) {
-	a.boardColumns(c, k, groupIssues(issues))
-}
-
-func (a *App) boardColumns(c *ui.Context, k *colors, cols []column) {
-	// Stretch the columns to the viewport. A horizontal scroll centers a
-	// child that is taller than it, which hid the column titles above the
-	// window and left the cards with nothing to scroll.
+// boardColumns lays the columns across the page, each as wide as the
+// room allows down to boardColumnMin, past which the board scrolls.
+func (a *App) boardColumns(cols []column) {
 	const padX, gapX = 12, 8
-	scroll := ui.ScrollHorizontal(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Padding(8, padX, 16, padX).Gap(gapX)
-	width := float32(boardColumnWidth)
-	if n := float32(len(cols)); n > 0 {
-		if avail := scroll.Bounds().W - 2*padX - gapX*(n-1); avail > 0 {
-			width = max(avail/n, boardColumnMin)
+	scroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch),
+		s.Padding(8, padX, 16, padX), s.Gap(gapX))
+	size := scroll.Size()
+	width := s.Dynamic(func() s.Attr {
+		w := float32(boardColumnWidth)
+		if n := float32(len(cols)); n > 0 {
+			if avail := size.Get().Width - 2*padX - gapX*(n-1); avail > 0 {
+				w = max(avail/n, boardColumnMin)
+			}
 		}
-	}
+		return s.Width(w)
+	})
 	scroll.Children(func() {
 		for _, col := range cols {
-			a.column(c, k, col.name, col.category, col.issues, width)
+			a.column(col, width)
 		}
 	})
 }
@@ -231,51 +265,48 @@ func groupIssues(issues []jira.Issue) []column {
 	return cols
 }
 
-func (a *App) column(c *ui.Context, k *colors, name, category string, issues []jira.Issue, width float32) {
-	col := ui.Column(c.Key(name)).Width(width).Shrink(0).MinHeight(0).Radius(12).Background(k.well).Padding(8)
-	fg, _ := statusColors(k, category, name)
-	col.Children(func() {
-		ui.Row(c).Padding(2, 6, 8, 6).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(fg)
-			ui.Text(c, name).FontSize(12).FontWeight(650).TextColor(k.text)
-			ui.Text(c, strconv.Itoa(len(issues))).FontSize(12).TextColor(k.textFaint)
+func (a *App) column(col column, width s.Attr) {
+	fg, _ := statusColors(col.category, col.name)
+	ui.Column().Style(width, s.NoShrink(true), s.MinHeight(0),
+		s.Radius(12), s.Background(k.well), s.Padding(8)).Children(func() {
+		ui.Row().Style(s.Padding(2, 6, 8, 6), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(fg))
+			ui.Text(col.name).Style(s.FontSize(12), s.FontWeight(650), s.TextColor(k.text))
+			ui.Text(strconv.Itoa(len(col.issues))).Style(s.FontSize(12), s.TextColor(k.textFaint))
 		})
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(8).Children(func() {
-				if len(issues) == 0 {
-					ui.Text(c, "Nothing here").FontSize(12).TextColor(k.textFaint).Padding(8, 6)
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				if len(col.issues) == 0 {
+					ui.Text("Nothing here").Style(s.FontSize(12), s.TextColor(k.textFaint), s.Padding(8, 6))
 				}
-				for i := range issues {
-					a.issueCard(c, k, issues[i])
+				for _, iss := range col.issues {
+					a.issueCard(iss)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) issueCard(c *ui.Context, k *colors, iss jira.Issue) {
-	card := ui.Column(c.Key(iss.Key)).Padding(10, 12).Gap(6).Radius(10).Background(k.card).Cursor(ui.CursorPointer)
-	if card.Hovered() {
-		card.Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.18))
-	} else {
-		card.Shadow(0, 1, 2, 0, k.shadow)
-	}
-	if card.Clicked() {
-		a.openIssue(iss.Key, card.ClickModifiers()&(ui.Cmd|ui.Ctrl) != 0)
-	}
+func (a *App) issueCard(iss jira.Issue) {
+	card := ui.Column().Style(s.Padding(10, 12), s.Gap(6), s.Radius(10), s.Background(k.card), s.Cursor(s.CursorPointer),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}),
+		s.Hover(s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)})),
+		ui.Animate(&ui.Transition{Shadow: true}))
+	card.OnClick(a.act(func() { a.openIssue(iss.Key, newTabClick()) }))
+	a.issueMenu(card, iss.Key, iss.Summary)
 	card.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, typeIcon(iss.Type)).Size(13, 13).TextColor(typeColor(k, iss.Type))
-			ui.Text(c, iss.Key).FontSize(11).FontWeight(650).TextColor(k.textMuted)
-			ui.Spacer(c)
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Icon(typeIcon(iss.Type)).Style(s.Width(13), s.Height(13), s.TextColor(typeColor(iss.Type)))
+			ui.Text(iss.Key).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(k.textMuted))
+			ui.Spacer()
 			if iss.Priority != "" {
-				ui.Icon(c, priorityIcon(iss.Priority)).Size(13, 13).TextColor(priorityColor(k, iss.Priority))
+				ui.Icon(priorityIcon(iss.Priority)).Style(s.Width(13), s.Height(13), s.TextColor(priorityColor(iss.Priority)))
 			}
 		})
-		ui.Text(c, iss.Summary).FontSize(13).FontWeight(550).TextColor(k.text).Lines(1, 3)
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Spacer(c)
-			ui.Avatar(c, assigneeLabel(iss), a.avatar(iss.AssigneeAvatar))
+		ui.Text(iss.Summary).Style(s.FontSize(13), s.FontWeight(550), s.TextColor(k.text), s.MaxLines(3))
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Spacer()
+			a.avatarOf(assigneeLabel(iss), iss.AssigneeAvatar, 0)
 		})
 	})
 }

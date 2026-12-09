@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,74 +21,74 @@ const (
 	tabMax        = 220
 )
 
-func (a *App) tabStrip(c *ui.Context, k *colors) {
-	tabs := a.tabs
-	if len(tabs) > 1 {
-		tabs = append([]*Tab(nil), a.tabs...)
-	}
-	ui.Row(c).Grow(1).MinWidth(80).Height(chromeH).Padding(controlTop(c, tabH), 0, 0, 0).AlignItems(ui.Start).Gap(tabGap).ClipX().
-		Role(ui.RoleTabList).Label("Tabs").Children(func() {
-		prevHot := false
-		for i, t := range tabs {
-			prevHot = a.tabItem(c, k, i, t, prevHot)
-		}
-	})
+func (a *App) tabStrip() {
+	bar := ui.Current().TitleBar()
+	ui.Row().Role(ui.RoleTabList).Label("Tabs").
+		Style(s.Grow(1), s.MinWidth(80), s.Height(chromeH), s.Align(s.Start), s.Gap(tabGap), s.Overflow(s.ClipX), s.Dynamic(func() s.Attr {
+			return s.Padding(controlTop(bar.Get(), tabH), 0, 0, 0)
+		})).
+		Children(func() {
+			ui.For(func() []*Tab { a.watch(); return slices.Clone(a.tabs) }, func(t *Tab) string { return t.ID }, a.tabItem)
+		})
 }
 
-// tabItem draws one tab and reports whether it shows a pill, so the next
-// tab knows to drop the separator between them.
-func (a *App) tabItem(c *ui.Context, k *colors, i int, t *Tab, prevHot bool) bool {
-	active := i == a.active
-	closable := len(a.tabs) > 1
-	title := a.titleFor(t.Router.Location())
+func (a *App) indexOf(t *Tab) int { return slices.Index(a.tabs, t) }
 
-	row := ui.Row(c.Key(t.ID)).Height(tabH).Grow(1).Shrink(1).Basis(tabBasis).MaxWidth(tabMax).
-		Radius(tabRadius).AlignItems(ui.Center)
-	if active {
-		row.MinWidth(tabActiveMin)
-	} else {
-		row.MinWidth(tabMin)
-	}
-	hovered := row.Hovered()
-	hot := active || hovered
-	switch {
-	case active:
-		row.Background(k.tabActive).Shadow(0, 1, 2, 0, k.shadow)
-	case hovered:
-		row.Background(k.hover)
-	}
-	if i > 0 && !hot && !prevHot {
-		row.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X - tabGap/2 - 0.5, Y: r.Y + (r.H-14)/2, W: 1, H: 14}, k.tabSep, 0)
-		})
-	}
-	row.Transition(ui.ElementTransition{Colors: true, Position: true, Duration: 140 * time.Millisecond})
+// tabItem is one tab: a pill while it is active or the pointer is over
+// it, and a line before it otherwise, unless the tab before is a pill.
+func (a *App) tabItem(t *Tab) {
+	hovered := ui.NewSignal(false)
+	active := func() bool { a.watch(); return a.tab() == t }
+	closable := func() bool { a.watch(); return len(a.tabs) > 1 }
+	title := func() string { a.watch(); return a.titleFor(t.Router.Location()) }
+	row := ui.Row().Style(s.Height(tabH), s.Grow(1), s.Shrink(1), s.Basis(tabBasis), s.MaxWidth(tabMax), s.Radius(tabRadius), s.Align(s.Center),
+		ui.Animate(&ui.Transition{Colors: true, Position: true, Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}}),
+		s.Dynamic(func() s.Attr {
+			if active() {
+				return s.Of(s.MinWidth(tabActiveMin), s.Background(k.tabActive), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))
+			}
+			return s.Of(s.MinWidth(tabMin), s.Hover(s.Background(k.hover)))
+		}))
+	row.OnHover(hovered.Set)
 	row.Drag(t)
-	if dragged, ok := ui.Drop[*Tab](row); ok && dragged != t {
-		a.moveTab(dragged, i)
-	}
-
-	right := float32(tabPad)
-	if closable {
-		right = tabCloseInset + tabClose + 2
-	}
-	row.Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(tabH).Padding(0, right, 0, tabPad).AlignItems(ui.Center).Justify(ui.Start).
-			Role(ui.RoleTab).Selected(active).Label(title).Background(ui.Transparent)
-		if !active {
-			b.OnClick(func() { a.selectTab(i) })
-		}
-		ink, weight := k.textMuted, 500
-		if active {
-			ink, weight = k.text, 600
-		}
-		b.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(weight).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-		})
-		if closable && hot {
-			iconButton(c, k, "x", "Close Tab", tabClose, 10).Absolute().Right(tabCloseInset).Top((tabH - tabClose) / 2).
-				OnClick(func() { a.closeTab(t) })
+	row.OnDrop(func(dragged *Tab, _ ui.Point) {
+		if dragged != t {
+			a.moveTab(dragged, a.indexOf(t))
+			a.changed()
 		}
 	})
-	return hot
+	row.Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(-tabGap/2-0.5), s.Top((tabH-14)/2), s.Width(1), s.Height(14), s.Background(k.tabSep),
+			s.Dynamic(func() s.Attr {
+				a.watch()
+				i := a.indexOf(t)
+				if i <= 0 || active() || hovered.Get() || a.active == i-1 {
+					return s.Opacity(0)
+				}
+				return s.Opacity(1)
+			}))
+		ui.ButtonBase().Role(ui.RoleTab).Checked(active).Label(title).
+			Style(s.Grow(1), s.MinWidth(0), s.Height(tabH), s.Align(s.Center), s.Justify(s.Start), s.Background(s.Transparent),
+				s.Dynamic(func() s.Attr {
+					right := float32(tabPad)
+					if closable() {
+						right = tabCloseInset + tabClose + 2
+					}
+					return s.Padding(0, right, 0, tabPad)
+				})).
+			OnClick(a.act(func() { a.selectTab(a.indexOf(t)) })).
+			Children(func() {
+				ui.Text(title).Style(s.FontSize(13), oneLine, s.MinWidth(0), s.Shrink(1), s.Dynamic(func() s.Attr {
+					if active() {
+						return s.Of(s.TextColor(k.text), s.FontWeight(600))
+					}
+					return s.Of(s.TextColor(k.textMuted), s.FontWeight(500))
+				}))
+			})
+		ui.Show(func() bool { return closable() && (active() || hovered.Get()) }, func() {
+			iconButton("x", "Close Tab", tabClose, 10).
+				Style(s.Position(s.Absolute), s.Right(tabCloseInset), s.Top((tabH-tabClose)/2)).
+				OnClick(a.act(func() { a.closeTab(t) }))
+		})
+	})
 }

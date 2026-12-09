@@ -1,81 +1,84 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import s "github.com/egoist/mygo/style"
 
 // colors follow a Mac window: gray chrome, a white sheet of content, and
 // almost no color until a status needs it.
 type colors struct {
-	chrome, canvas             ui.Color
-	card, cardBorder, shadow   ui.Color
-	well                       ui.Color
-	text, textMuted, textFaint ui.Color
-	hover, pressed             ui.Color
-	track, tabActive, tabSep   ui.Color
-	panelBorder, panelSel      ui.Color
-	glassTint, backdrop        ui.Color
-	line                       ui.Color
-	accent, epic               ui.Color
-	good, warn, bad, neutral   ui.Color
+	chrome, canvas             s.Color
+	card, cardBorder, shadow   s.Color
+	well                       s.Color
+	text, textMuted, textFaint s.Color
+	hover, pressed             s.Color
+	track, tabActive, tabSep   s.Color
+	panelBorder, panelSel      s.Color
+	glassTint, backdrop        s.Color
+	line                       s.Color
+	accent, epic               s.Color
+	good, warn, bad, neutral   s.Color
 }
 
 var lightColors = colors{
-	chrome: ui.Hex("#ececef"), canvas: ui.Hex("#ffffff"),
-	card: ui.Hex("#ffffff"), cardBorder: ui.RGBA(0, 0, 0, 0.08),
-	shadow: ui.RGBA(0, 0, 0, 0.06),
-	well:   ui.Hex("#f5f5f7"),
+	chrome: s.Hex("#ececef"), canvas: s.Hex("#ffffff"),
+	card: s.Hex("#ffffff"), cardBorder: s.RGBA(0, 0, 0, 0.08),
+	shadow: s.RGBA(0, 0, 0, 0.06),
+	well:   s.Hex("#f5f5f7"),
 
-	text: ui.Hex("#1d1d1f"), textMuted: ui.Hex("#6e6e73"), textFaint: ui.Hex("#8e8e93"),
-	hover: ui.RGBA(0, 0, 0, 0.045), pressed: ui.RGBA(0, 0, 0, 0.08),
+	text: s.Hex("#1d1d1f"), textMuted: s.Hex("#6e6e73"), textFaint: s.Hex("#8e8e93"),
+	hover: s.RGBA(0, 0, 0, 0.045), pressed: s.RGBA(0, 0, 0, 0.08),
 
-	track: ui.RGBA(0, 0, 0, 0.06), tabActive: ui.Hex("#ffffff"), tabSep: ui.RGBA(0, 0, 0, 0.12),
+	track: s.RGBA(0, 0, 0, 0.06), tabActive: s.Hex("#ffffff"), tabSep: s.RGBA(0, 0, 0, 0.12),
 
-	panelBorder: ui.RGBA(255, 255, 255, 0.7),
-	panelSel:    ui.RGBA(0, 0, 0, 0.06),
-	glassTint:   ui.RGBA(255, 255, 255, 0.42),
-	backdrop:    ui.RGBA(0, 0, 0, 0.12),
-	line:        ui.RGBA(0, 0, 0, 0.08),
-	accent:      ui.Hex("#5e6ad2"), epic: ui.Hex("#8250df"),
-	good: ui.Hex("#248a3d"), warn: ui.Hex("#b25000"), bad: ui.Hex("#d70015"), neutral: ui.Hex("#8e8e93"),
+	panelBorder: s.RGBA(255, 255, 255, 0.7),
+	panelSel:    s.RGBA(0, 0, 0, 0.06),
+	glassTint:   s.RGBA(255, 255, 255, 0.42),
+	backdrop:    s.RGBA(0, 0, 0, 0.12),
+	line:        s.RGBA(0, 0, 0, 0.08),
+	accent:      s.Hex("#5e6ad2"), epic: s.Hex("#8250df"),
+	good: s.Hex("#248a3d"), warn: s.Hex("#b25000"), bad: s.Hex("#d70015"), neutral: s.Hex("#8e8e93"),
 }
 
 var darkColors = colors{
-	chrome: ui.Hex("#2a2a2c"), canvas: ui.Hex("#1c1c1e"),
-	card: ui.Hex("#2c2c2e"), cardBorder: ui.RGBA(255, 255, 255, 0.08),
-	shadow: ui.RGBA(0, 0, 0, 0.4),
-	well:   ui.Hex("#232325"),
+	chrome: s.Hex("#2a2a2c"), canvas: s.Hex("#1c1c1e"),
+	card: s.Hex("#2c2c2e"), cardBorder: s.RGBA(255, 255, 255, 0.08),
+	shadow: s.RGBA(0, 0, 0, 0.4),
+	well:   s.Hex("#232325"),
 
-	text: ui.Hex("#f5f5f7"), textMuted: ui.Hex("#aeaeb2"), textFaint: ui.Hex("#8e8e93"),
-	hover: ui.RGBA(255, 255, 255, 0.06), pressed: ui.RGBA(255, 255, 255, 0.1),
+	text: s.Hex("#f5f5f7"), textMuted: s.Hex("#aeaeb2"), textFaint: s.Hex("#8e8e93"),
+	hover: s.RGBA(255, 255, 255, 0.06), pressed: s.RGBA(255, 255, 255, 0.1),
 
-	track: ui.RGBA(255, 255, 255, 0.08), tabActive: ui.RGBA(255, 255, 255, 0.14), tabSep: ui.RGBA(255, 255, 255, 0.16),
+	track: s.RGBA(255, 255, 255, 0.08), tabActive: s.RGBA(255, 255, 255, 0.14), tabSep: s.RGBA(255, 255, 255, 0.16),
 
-	panelBorder: ui.RGBA(255, 255, 255, 0.14),
-	panelSel:    ui.RGBA(255, 255, 255, 0.1),
-	glassTint:   ui.RGBA(40, 40, 42, 0.45),
-	backdrop:    ui.RGBA(0, 0, 0, 0.35),
-	line:        ui.RGBA(255, 255, 255, 0.1),
-	accent:      ui.Hex("#828fff"), epic: ui.Hex("#b392f0"),
-	good: ui.Hex("#30d158"), warn: ui.Hex("#ff9f0a"), bad: ui.Hex("#ff453a"), neutral: ui.Hex("#8e8e93"),
+	panelBorder: s.RGBA(255, 255, 255, 0.14),
+	panelSel:    s.RGBA(255, 255, 255, 0.1),
+	glassTint:   s.RGBA(40, 40, 42, 0.45),
+	backdrop:    s.RGBA(0, 0, 0, 0.35),
+	line:        s.RGBA(255, 255, 255, 0.1),
+	accent:      s.Hex("#828fff"), epic: s.Hex("#b392f0"),
+	good: s.Hex("#30d158"), warn: s.Hex("#ff9f0a"), bad: s.Hex("#ff453a"), neutral: s.Hex("#8e8e93"),
 }
 
-// frameColors is the palette for the frame being built. The accent follows
-// the theme, so a selected row, a sidebar item and an in-progress mark
-// are the same blue.
-var frameColors colors
-
-func colorsOf(c *ui.Context) *colors {
-	if c.Theme().Dark {
-		frameColors = darkColors
-	} else {
-		frameColors = lightColors
+// k is the palette. Each color is a light and a dark pair the window
+// resolves as it paints, and the accent is the system's.
+var k = func() *colors {
+	l, d := lightColors, darkColors
+	pair := func(a, b s.Color) s.Color { return s.LightDark(a, b) }
+	return &colors{
+		chrome: pair(l.chrome, d.chrome), canvas: pair(l.canvas, d.canvas),
+		card: pair(l.card, d.card), cardBorder: pair(l.cardBorder, d.cardBorder), shadow: pair(l.shadow, d.shadow),
+		well: pair(l.well, d.well),
+		text: pair(l.text, d.text), textMuted: pair(l.textMuted, d.textMuted), textFaint: pair(l.textFaint, d.textFaint),
+		hover: pair(l.hover, d.hover), pressed: pair(l.pressed, d.pressed),
+		track: pair(l.track, d.track), tabActive: pair(l.tabActive, d.tabActive), tabSep: pair(l.tabSep, d.tabSep),
+		panelBorder: pair(l.panelBorder, d.panelBorder), panelSel: pair(l.panelSel, d.panelSel),
+		glassTint: pair(l.glassTint, d.glassTint), backdrop: pair(l.backdrop, d.backdrop),
+		line:   pair(l.line, d.line),
+		accent: s.Palette.Accent, epic: pair(l.epic, d.epic),
+		good: pair(l.good, d.good), warn: pair(l.warn, d.warn), bad: pair(l.bad, d.bad), neutral: pair(l.neutral, d.neutral),
 	}
-	if accent := c.Theme().Accent; accent.A != 0 {
-		frameColors.accent = accent
-	}
-	return &frameColors
-}
+}()
 
-func statusColors(k *colors, category, name string) (fg, bg ui.Color) {
+func statusColors(category, name string) (fg, bg s.Color) {
 	switch category {
 	case "done":
 		return k.good, k.good.Alpha(0.14)
@@ -89,7 +92,7 @@ func statusColors(k *colors, category, name string) (fg, bg ui.Color) {
 	}
 }
 
-func typeColor(k *colors, kind string) ui.Color {
+func typeColor(kind string) s.Color {
 	switch kind {
 	case "Bug":
 		return k.bad
@@ -102,7 +105,7 @@ func typeColor(k *colors, kind string) ui.Color {
 	}
 }
 
-func priorityColor(k *colors, p string) ui.Color {
+func priorityColor(p string) s.Color {
 	switch p {
 	case "Highest", "High":
 		return k.bad

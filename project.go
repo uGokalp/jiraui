@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/shelf"
@@ -62,72 +62,78 @@ func (a *App) setProjectFilter(pkey string, f projectFilter) {
 	a.save()
 }
 
-func (a *App) projectPage(c *ui.Context, k *colors, r *ui.Route, pkey string) {
-	name := a.names["project:"+pkey]
-	if name == "" {
-		name = pkey
-	}
-	r.Title(name)
-	f := a.projectFilters[pkey]
-	ui.Row(c).Padding(12, 16, 4, 16).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-		for _, q := range quickFilters {
-			on := slices.Contains(f.Quick, q.id)
-			if chip(c, k, q.label, on).Clicked() {
-				next := projectFilter{Component: f.Component}
-				for _, id := range f.Quick {
-					if id != q.id && id != exclusive[q.id] {
-						next.Quick = append(next.Quick, id)
-					}
-				}
-				if !on {
-					next.Quick = append(next.Quick, q.id)
-				}
-				a.setProjectFilter(pkey, next)
-			}
+func (a *App) projectPage(r *ui.Route, pkey string) {
+	r.Title(func() string {
+		a.watch()
+		if name := a.names["project:"+pkey]; name != "" {
+			return name
 		}
-		if comps := a.components(pkey); len(comps) > 0 {
-			opts := append([]string{"Any component"}, comps...)
-			sel := f.Component
-			if sel == "" {
-				sel = opts[0]
-			}
-			if ui.Select(c, &sel, opts).Label("Component").Changed() {
-				next := f
-				next.Component = sel
-				if sel == opts[0] {
-					next.Component = ""
-				}
-				a.setProjectFilter(pkey, next)
-			}
-		}
-		if len(f.Quick) > 0 || f.Component != "" {
-			if textButton(c, k, "Clear").Clicked() {
-				a.setProjectFilter(pkey, projectFilter{})
-			}
-		}
+		return pkey
 	})
-	a.listPage(c, k, r, "", projectJQL(pkey, f), "/project/"+pkey)
+	filter := func() projectFilter { a.watch(); return a.projectFilters[pkey] }
+	look := func() string {
+		f := filter()
+		return strings.Join(f.Quick, ",") + "|" + f.Component + "|" + strings.Join(a.components(pkey), "\x00")
+	}
+	ui.DynamicOn(look, func(string) {
+		f := a.projectFilters[pkey]
+		ui.Row().Style(s.Padding(12, 16, 4, 16), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
+			for _, q := range quickFilters {
+				on := slices.Contains(f.Quick, q.id)
+				chip(q.label, on).OnClick(a.act(func() {
+					next := projectFilter{Component: f.Component}
+					for _, id := range f.Quick {
+						if id != q.id && id != exclusive[q.id] {
+							next.Quick = append(next.Quick, id)
+						}
+					}
+					if !on {
+						next.Quick = append(next.Quick, q.id)
+					}
+					a.setProjectFilter(pkey, next)
+				}))
+			}
+			if comps := a.components(pkey); len(comps) > 0 {
+				opts := append([]string{"Any component"}, comps...)
+				chosen := f.Component
+				if chosen == "" {
+					chosen = opts[0]
+				}
+				sel := ui.NewSignal(chosen)
+				ui.Select(sel, opts).Label("Component")
+				ui.Watch(sel.Get, func(v, prev string) {
+					if prev == "" || v == prev {
+						return
+					}
+					next := f
+					next.Component = v
+					if v == opts[0] {
+						next.Component = ""
+					}
+					a.setProjectFilter(pkey, next)
+					a.changed()
+				})
+			}
+			if len(f.Quick) > 0 || f.Component != "" {
+				textButton("Clear").OnClick(a.act(func() { a.setProjectFilter(pkey, projectFilter{}) }))
+			}
+		})
+	})
+	a.listPage(r, "", func() string { return projectJQL(pkey, filter()) }, "/project/"+pkey)
 }
 
-func chip(c *ui.Context, k *colors, label string, on bool) ui.Element {
-	b := ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Cursor(ui.CursorPointer).
-		Role(ui.RoleCheckBox).Checked(on).Label(label)
-	ink := k.textMuted
-	switch {
-	case on:
-		b.Background(k.accent.Alpha(0.14)).Border(1, k.accent.Alpha(0.35))
-		ink = k.accent
-	case b.Hovered():
-		b.Background(k.hover).Border(1, k.line)
-		ink = k.text
-	default:
-		b.Border(1, k.line)
+func chip(label string, on bool) ui.Element {
+	b := ui.Box().Role(ui.RoleCheckBox).Checked(on).Label(label).
+		Style(s.Height(26), s.Padding(0, 10), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+			s.BorderWidth(1), quick)
+	if on {
+		b.Style(s.Background(k.accent.Alpha(0.14)), s.BorderColor(k.accent.Alpha(0.35)), s.TextColor(k.accent))
+	} else {
+		b.Style(s.BorderColor(k.line), s.TextColor(k.textMuted), s.Hover(s.Background(k.hover), s.TextColor(k.text)))
 	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
-	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(ink)
+	return b.Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(550))
 	})
-	return b
 }
 
 func (a *App) components(pkey string) []string {

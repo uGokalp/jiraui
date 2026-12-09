@@ -30,7 +30,14 @@ func show(t *testing.T, tt *ui.Tester, a *App) {
 	if err := a.shelf.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
+	a.changed()
 	tt.Frame()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("signals read once where they change: %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Fatalf("effects that never run again: %v", e)
+	}
 }
 
 func TestWorkListOpensIssueFromCache(t *testing.T) {
@@ -228,9 +235,11 @@ func TestNewTabCanGoBack(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	show(t, tt, a)
-	if err := tt.ClickWith(ui.Ctrl, "Pay invoice export stalls on large ledgers"); err != nil {
+	tt.HoldModifiers(ui.Ctrl)
+	if err := tt.Click("Pay invoice export stalls on large ledgers"); err != nil {
 		t.Fatal(err)
 	}
+	tt.HoldModifiers(0)
 	show(t, tt, a)
 	tt.Advance(time.Second)
 	if err := tt.Click("Back"); err != nil {
@@ -244,11 +253,11 @@ func TestNewTabCanGoBack(t *testing.T) {
 func TestSettingsKeepsADraft(t *testing.T) {
 	a := newTestApp(t)
 	a.drafting = true
-	a.draftURL = "https://jira.example.com/browse/PLAT-1"
-	a.draftSecret = "token"
+	a.draftURL.Set("https://jira.example.com/browse/PLAT-1")
+	a.draftSecret.Set("token")
 	a.openSettings()
-	if a.draftURL != "https://jira.example.com/browse/PLAT-1" || a.draftSecret != "token" {
-		t.Fatalf("draft reset to %q %q", a.draftURL, a.draftSecret)
+	if a.draftURL.Peek() != "https://jira.example.com/browse/PLAT-1" || a.draftSecret.Peek() != "token" {
+		t.Fatalf("draft reset to %q %q", a.draftURL.Peek(), a.draftSecret.Peek())
 	}
 }
 
@@ -301,7 +310,7 @@ func TestChromeLinesUp(t *testing.T) {
 		t.Fatalf("toolbar sits on the card: search %+v", search.Bounds)
 	}
 
-	account, ok := tt.Access("Mira Chen")
+	account, ok := tt.AccessNamed("Mira Chen")
 	if !ok {
 		t.Fatal("no account row")
 	}
@@ -336,6 +345,7 @@ func TestChromeLinesUp(t *testing.T) {
 	}
 
 	a.addTab("/issue/PLAT-128")
+	a.changed()
 	tt.Frame()
 	work := tabButton(t, tt, "Your work")
 	plat = tabButton(t, tt, "PLAT-128")
@@ -347,6 +357,7 @@ func TestChromeLinesUp(t *testing.T) {
 	}
 
 	a.sideHidden = true
+	a.changed()
 	tt.Frame()
 	back, ok = tt.Find("Back")
 	if !ok || back.X < 78-1 {

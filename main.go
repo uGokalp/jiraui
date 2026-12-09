@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/skill"
@@ -32,16 +31,14 @@ func main() {
 			a.win.Focus()
 		}
 	})
-	mygo.Use(native.Plugin)
+	mygo.Use(updater.Plugin)
 	a.updatesOn = true
 	mygo.App.SetMenu(a.menu())
 	go skill.Refresh(skill.Roots())
 	mygo.App.WhenReady(func() {
 		updater.OnChange(func() {
-			a.updateVersion = updater.AvailableVersion()
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+			v := updater.AvailableVersion()
+			a.ui(func() { a.updateVersion = v })
 		})
 		a.open()
 	})

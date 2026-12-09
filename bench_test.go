@@ -125,12 +125,40 @@ func BenchmarkFrameIssueDetail(b *testing.B) {
 	}
 }
 
+// BenchmarkChange* measure a frame after the app changed, which runs
+// every binding that reads it again.
+func BenchmarkChangeWorkList(b *testing.B) {
+	a, tt := benchApp(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		a.changed()
+		tt.Frame()
+	}
+}
+
+func BenchmarkChangeIssueDetail(b *testing.B) {
+	a, tt := benchApp(b)
+	a.openIssue("PLAT-128", false)
+	tt.Frame()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = a.shelf.Settle(ctx)
+	cancel()
+	tt.Frame()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		a.changed()
+		tt.Frame()
+	}
+}
+
 func BenchmarkFramePalette2000(b *testing.B) {
 	a, tt := benchApp(b)
 	a.cat = catalog.New(nil, nil)
 	a.cat.Upsert(makeSyntheticIssues(2000))
 	a.openPalette()
-	a.paletteQuery = "ledger"
+	a.paletteQuery.Set("ledger")
 	tt.Frame()
 	b.ReportAllocs()
 	b.ResetTimer()

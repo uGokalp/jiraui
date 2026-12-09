@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kite/internal/catalog"
@@ -15,7 +16,7 @@ type paletteItem struct {
 }
 
 func (a *App) paletteItems() []paletteItem {
-	q := strings.TrimSpace(a.paletteQuery)
+	q := strings.TrimSpace(a.paletteQuery.Peek())
 	var catVer uint64
 	if a.cat != nil {
 		catVer = a.cat.Version()
@@ -71,83 +72,93 @@ func (a *App) paletteItems() []paletteItem {
 	return items
 }
 
-func (a *App) palette(c *ui.Context, k *colors) {
-	if !a.paletteOpen {
-		return
+// paletteRow is a row of the palette, as plain values: its run is the
+// item's of the same index.
+type paletteRow struct {
+	i                          int
+	title, detail, keys, glyph string
+}
+
+func (a *App) palette() {
+	items := ui.NewMemoFunc(func() []paletteItem {
+		a.watch()
+		a.paletteQuery.Get()
+		return a.paletteItems()
+	}, nil)
+	rows := ui.NewMemoFunc(func() []paletteRow {
+		list := items.Get()
+		out := make([]paletteRow, len(list))
+		for i, it := range list {
+			out[i] = paletteRow{i: i, title: it.title, detail: it.detail, keys: it.keys, glyph: it.glyph}
+		}
+		return out
+	}, nil)
+	sel := ui.NewMemo(func() int {
+		return max(min(a.paletteSel.Get(), len(items.Get())-1), 0)
+	})
+	run := func(i int) {
+		list := items.Peek()
+		if i < 0 || i >= len(list) {
+			return
+		}
+		a.paletteOpen.Set(false)
+		list[i].run()
+		a.changed()
 	}
-	items := a.paletteItems()
-	if len(items) == 0 {
-		a.paletteSel = 0
-	} else if a.paletteSel >= len(items) {
-		a.paletteSel = len(items) - 1
+	move := func(d int) func() {
+		return func() {
+			n := len(items.Peek())
+			cur := max(min(a.paletteSel.Peek(), n-1), 0)
+			a.paletteSel.Set(max(min(cur+d, n-1), 0))
+		}
 	}
-	if a.paletteSel < 0 {
-		a.paletteSel = 0
-	}
-	reveal := false
-	ui.DialogBase(c, &a.paletteOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(72, 0, 0, 0)
-		panel.Width(520).MaxHeight(440).Radius(14).
-			Material(glass.Glass{Style: glass.Regular, Tint: k.glassTint}).
-			Border(1, k.panelBorder).
-			Shadow(0, 18, 50, -12, ui.RGBA(0, 0, 0, 0.22))
-		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
-			ui.Icon(c, icon("search")).Size(16, 16).TextColor(k.textFaint)
-			in := ui.TextInputBase(c, &a.paletteQuery).Grow(1).FontSize(15).Placeholder("Issues, sprints, commands").AutoFocus()
-			if in.Changed() {
-				a.paletteSel = 0
-				reveal = true
-			}
-			if in.Shortcut(0, ui.KeyDown) {
-				a.paletteSel++
-				reveal = true
-			}
-			if in.Shortcut(0, ui.KeyUp) {
-				a.paletteSel--
-				reveal = true
-			}
-			if a.paletteSel >= len(items) {
-				a.paletteSel = max(len(items)-1, 0)
-			}
-			if a.paletteSel < 0 {
-				a.paletteSel = 0
-			}
-			if in.Submitted() && len(items) > 0 {
-				a.paletteOpen = false
-				items[a.paletteSel].run()
-			}
+	ui.DialogBase(a.paletteOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(k.backdrop), s.Justify(s.Start), s.Padding(72, 0, 0, 0))
+		panel.Material(glass.Glass{Style: glass.Regular, Tint: k.glassTint}).
+			Style(s.Width(520), s.MaxHeight(440), s.Radius(14), s.BorderWidth(1), s.BorderColor(k.panelBorder),
+				s.Shadow(s.BoxShadow{Y: 18, Blur: 50, Spread: -12, Color: s.RGBA(0, 0, 0, 0.22)}))
+		ui.Row().Style(s.Padding(12, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(k.panelBorder)).Children(func() {
+			ui.Icon(icon("search")).Style(s.Width(16), s.Height(16), s.TextColor(k.textFaint))
+			in := ui.TextInputBase(a.paletteQuery).Placeholder("Issues, sprints, commands")
+			in.AutoFocus().Style(s.Grow(1), s.FontSize(15))
+			in.OnShortcut(0, ui.KeyDown, move(1))
+			in.OnShortcut(0, ui.KeyUp, move(-1))
+			in.OnSubmit(func() { run(max(min(a.paletteSel.Peek(), len(items.Peek())-1), 0)) })
 		})
-		ui.Scroll(c).MaxHeight(380).Padding(6).Children(func() {
-			if len(items) == 0 {
-				ui.Text(c, "No matches").FontSize(13).TextColor(k.textFaint).Padding(12)
-			}
-			for i, it := range items {
-				row := ui.Row(c.Key(i)).Height(36).Padding(0, 10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				if i == a.paletteSel {
-					row.Background(k.panelSel)
-					if reveal {
-						row.ScrollIntoView()
-					}
-				} else if row.Hovered() {
-					row.Background(k.hover)
-				}
-				if row.Clicked() {
-					a.paletteOpen = false
-					it.run()
-				}
-				row.Children(func() {
-					ui.Icon(c, icon(it.glyph)).Size(15, 15).TextColor(k.textMuted)
-					ui.Text(c, it.title).FontSize(13.5).FontWeight(550).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(0)
-					if it.detail != "" {
-						ui.Text(c, it.detail).FontSize(13).TextColor(k.textFaint).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					} else {
-						ui.Spacer(c)
-					}
-					if it.keys != "" {
-						ui.Text(c, it.keys).FontSize(11).TextColor(k.textFaint).Padding(2, 6).Radius(5).Background(k.hover).Shrink(0)
+		ui.Watch(a.paletteQuery.Get, func(_, _ string) { a.paletteSel.Set(0) })
+		ui.ScrollView().Style(s.MaxHeight(380), s.Padding(6)).Children(func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+				ui.Text("No matches").Style(s.FontSize(13), s.TextColor(k.textFaint), s.Padding(12))
+			})
+			ui.For(rows, func(r paletteRow) string { return r.glyph + "\x00" + r.title + "\x00" + r.detail }, func(r paletteRow) {
+				on := func() bool { return sel.Get() == r.i }
+				var row ui.Element
+				ui.Row().Ref(&row).Style(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+					s.Dynamic(func() s.Attr {
+						if on() {
+							return s.Background(k.panelSel)
+						}
+						return s.Hover(s.Background(k.hover))
+					})).
+					OnClick(func() { run(r.i) }).
+					Children(func() {
+						ui.Icon(icon(r.glyph)).Style(s.Width(15), s.Height(15), s.TextColor(k.textMuted))
+						ui.Text(r.title).Style(s.FontSize(13.5), s.FontWeight(550), s.TextColor(k.text), oneLine, s.NoShrink(true))
+						if r.detail != "" {
+							ui.Text(r.detail).Style(s.FontSize(13), s.TextColor(k.textFaint), oneLine, s.Grow(1), s.MinWidth(0))
+						} else {
+							ui.Spacer()
+						}
+						if r.keys != "" {
+							ui.Text(r.keys).Style(s.FontSize(11), s.TextColor(k.textFaint), s.Padding(2, 6), s.Radius(5), s.Background(k.hover), s.NoShrink(true))
+						}
+					})
+				ui.Watch(on, func(v, _ bool) {
+					if v {
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 					}
 				})
-			}
+			})
 		})
 	})
 }

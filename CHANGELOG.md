@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The app runs on MyGo 1.0 (beta 9). Its screens are made once and only what changes updates, so an idle frame costs 40 to 200 times less than before, and a list or issue keeps its scroll position while it refreshes in the background.
 - `changed` is true only when the issue read back differs from before. `kite edit` no longer sends values the issue already holds, such as a fix version it has: `note` names them, and when every value is held nothing is sent and `changed` is false. An edit Jira accepts but does not apply reports `changed: false` with a warning.
 
 ## 0.7.1
