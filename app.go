@@ -141,22 +141,25 @@ type App struct {
 	appearance                  string
 	sideW                       float32
 	sideHidden                  bool
-	updatesOn                   bool
-	cliWrites                   bool
-	hidden                      map[string]hiddenItems
-	hiddenRev                   uint64
-	sideQuery                   *ui.Signal[string]
-	fieldQuery                  *ui.Signal[string]
-	drafts                      map[string]*ui.Signal[string]
-	moves                       map[string]move
-	moveSent                    map[string]bool
-	md                          *markdown.Options
-	folded                      []string
-	avatars                     map[string]avatarBitmap
-	projectFilters              map[string]projectFilter
-	hiddenFields                []string
-	updateVersion               string
-	slow                        bool
+	// sideRoom is whether the page leaves the sidebar its room: it lags
+	// sideHidden by the slide as the sidebar hides.
+	sideRoom       *ui.Signal[bool]
+	updatesOn      bool
+	cliWrites      bool
+	hidden         map[string]hiddenItems
+	hiddenRev      uint64
+	sideQuery      *ui.Signal[string]
+	fieldQuery     *ui.Signal[string]
+	drafts         map[string]*ui.Signal[string]
+	moves          map[string]move
+	moveSent       map[string]bool
+	md             *markdown.Options
+	folded         []string
+	avatars        map[string]avatarBitmap
+	projectFilters map[string]projectFilter
+	hiddenFields   []string
+	updateVersion  string
+	slow           bool
 
 	tabs   []*Tab
 	active int
@@ -223,7 +226,7 @@ func newApp(dir string) *App {
 		lanes: 4, sideW: 248, auth: "bearer",
 		projectsOpen: ui.NewSignal(true), sprintsOpen: ui.NewSignal(true), filtersOpen: ui.NewSignal(true),
 		paletteOpen: ui.NewSignal(false), paletteQuery: ui.NewSignal(""), paletteSel: ui.NewSignal(0),
-		searchText: ui.NewSignal(""), sideQuery: ui.NewSignal(""), fieldQuery: ui.NewSignal(""),
+		searchText: ui.NewSignal(""), sideRoom: ui.NewSignal(true), sideQuery: ui.NewSignal(""), fieldQuery: ui.NewSignal(""),
 		draftURL: ui.NewSignal(""), draftUser: ui.NewSignal(""), draftSecret: ui.NewSignal(""), draftCA: ui.NewSignal(""),
 		authIdx: ui.NewSignal(0), appearIdx: ui.NewSignal(0),
 		seen:       map[string]int{},
@@ -979,6 +982,7 @@ func (a *App) load() {
 		a.sideW = s.Sidebar
 	}
 	a.sideHidden = s.SideHidden
+	a.sideRoom.Set(!s.SideHidden)
 	a.recent = s.Recent
 	a.hidden = s.Hidden
 	a.folded, a.hiddenFields, a.projectFilters = s.Folded, s.HiddenFields, s.ProjectFilters

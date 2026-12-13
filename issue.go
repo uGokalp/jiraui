@@ -338,8 +338,8 @@ func (a *App) properties(iss jira.Issue) {
 func (a *App) fieldFilter() {
 	var in ui.Element
 	field := ui.Row().Role(ui.RoleSearch).Style(s.Height(34), s.Margin(12, 12, 4, 12), s.Gap(8), s.Padding(0, 8, 0, 12), s.Radius(toolRadius),
-		s.Align(s.Center), s.NoShrink(true), s.Background(k.card), s.Cursor(s.CursorText), s.BorderWidth(1), s.BorderColor(k.cardBorder),
-		s.FocusWithin(s.BorderColor(k.accent), s.Shadow(s.BoxShadow{Spread: 2, Color: k.accent.Alpha(0.3)})))
+		s.Align(s.Center), s.NoShrink(true), s.Background(k.card), s.Cursor(s.CursorText),
+		s.FocusWithin(s.Shadow(s.BoxShadow{Spread: 2, Color: k.accent.Alpha(0.35)})))
 	field.Children(func() {
 		ui.Icon(icon("search")).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(k.textFaint))
 		t := ui.TextInputBase(a.fieldQuery).Placeholder("Filter fields…")

@@ -149,8 +149,26 @@ func TestSidebarHidesAndComesBack(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	show(t, tt, a)
+	const row = "Pay invoice export stalls on large ledgers"
+	side, _ := tt.Find("Platform Core")
+	page, _ := tt.Find(row)
 	tt.Key(ui.Cmd, ui.KeyBackslash)
 	show(t, tt, a)
+	tt.Advance(110 * time.Millisecond)
+	midSide, ok := tt.Find("Platform Core")
+	midPage, _ := tt.Find(row)
+	if !ok || midSide.X >= side.X || midSide.X <= side.X-a.sideW {
+		t.Fatalf("the sidebar should be on its way out: %v then %v", side.X, midSide.X)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	endPage, _ := tt.Find(row)
+	if midPage.X != page.X {
+		t.Fatalf("the page should wait for the sidebar to leave: %v then %v", page.X, midPage.X)
+	}
+	if endPage.X > page.X-a.sideW+20 {
+		t.Fatalf("the page should take the window once the sidebar is gone: %v", endPage.X)
+	}
 	if !a.sideHidden || tt.HasText("Platform Core") {
 		t.Fatalf("sidebar still shows\n%s", texts(tt))
 	}

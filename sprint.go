@@ -283,12 +283,12 @@ func groupIssues(issues []jira.Issue) []column {
 func (a *App) column(col column, width s.Attr, from string) {
 	fg, _ := statusColors(col.category, col.name)
 	over := ui.NewSignal(false)
-	el := ui.Column().Style(width, s.NoShrink(true), s.MinHeight(0), s.Radius(12), s.Padding(8), s.BorderWidth(1), quick,
+	el := ui.Column().Style(width, s.NoShrink(true), s.MinHeight(0), s.Radius(12), s.Padding(8), quick,
 		s.Dynamic(func() s.Attr {
 			if over.Get() {
-				return s.Of(s.Background(fg.Alpha(0.08)), s.BorderColor(fg.Alpha(0.5)))
+				return s.Background(fg.Alpha(0.12))
 			}
-			return s.Of(s.Background(k.well), s.BorderColor(k.line))
+			return s.Background(k.well)
 		}))
 	el.OnDragOver(func(iss jira.Issue, in bool) { over.Set(in && !strings.EqualFold(iss.Status, col.name)) })
 	el.OnDrop(func(iss jira.Issue, _ ui.Point) {
@@ -316,10 +316,7 @@ func (a *App) column(col column, width s.Attr, from string) {
 
 func (a *App) issueCard(iss jira.Issue) {
 	card := ui.Column().Style(s.Padding(10, 12), s.Gap(6), s.Radius(10), s.Background(k.card), s.Cursor(s.CursorPointer),
-		s.BorderWidth(1), s.BorderColor(k.cardBorder),
-		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}),
-		s.Hover(s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)})),
-		ui.Animate(&ui.Transition{Shadow: true}))
+		s.Hover(s.Background(k.cardHover)), quick)
 	card.Drag(iss)
 	card.OnClick(a.act(func() { a.openIssue(iss.Key, newTabClick()) }))
 	a.issueMenu(card, iss.Key, iss.Summary)

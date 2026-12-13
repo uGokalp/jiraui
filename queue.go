@@ -73,9 +73,9 @@ func (a *App) queueItem(base string, r queueRow, on bool) {
 	it := r.it
 	row := ui.Column().Style(s.Margin(1, 6), s.Padding(9, 10), s.Gap(4), s.Radius(9), s.Cursor(s.CursorPointer), quick)
 	if on {
-		row.Style(s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))
+		row.Style(s.Background(k.card))
 	} else {
-		row.Style(s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(k.hover)))
+		row.Style(s.Hover(s.Background(k.hover)))
 	}
 	a.issueMenu(row, r.key, it.Summary)
 	row.OnClick(a.act(func() {

@@ -94,7 +94,7 @@ func (a *App) toolbar() {
 
 func toolGroup(body func()) {
 	ui.Row().Style(s.Height(toolH), s.Padding(0, 3), s.Gap(2), s.Align(s.Center), s.Radius(toolRadius), s.NoShrink(true),
-		s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder)).Children(body)
+		s.Background(k.card)).Children(body)
 }
 
 func (a *App) crumbBar() {
@@ -107,7 +107,7 @@ func (a *App) crumbBar() {
 	}, sameCrumbs)
 	ui.Row().Role(ui.RoleNavigation).Label("Path").
 		Style(s.Grow(1), s.MinWidth(0), s.Height(toolH), s.Padding(0, 14), s.Gap(7), s.Align(s.Center), s.Radius(toolRadius),
-			s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder), s.Overflow(s.ClipX)).
+			s.Background(k.card), s.Overflow(s.ClipX)).
 		Children(func() {
 			ui.DynamicOn(func() string { return crumbKey(crumbs.Get()) }, func(string) {
 				list := crumbs.Peek()
@@ -135,7 +135,7 @@ func (a *App) crumbBar() {
 func (a *App) openInJira() {
 	ui.ButtonBase().Label("Open in Jira").Tooltip("Open in browser").
 		Style(s.Height(toolH), s.Padding(0, 12, 0, 8), s.Gap(8), s.Align(s.Center), s.Radius(toolRadius), s.NoShrink(true),
-			s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder), hoverable).
+			s.Background(k.card), hoverable).
 		OnClick(func() {
 			if key := a.currentIssueKey(); key != "" {
 				a.openURL(strings.TrimRight(a.baseURL, "/") + "/browse/" + key)

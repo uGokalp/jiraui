@@ -373,6 +373,8 @@ func TestChromeLinesUp(t *testing.T) {
 	a.sideHidden = true
 	a.changed()
 	tt.Frame()
+	tt.Advance(sideSlideTime + 50*time.Millisecond)
+	tt.Frame()
 	toggle, ok := tt.Find("Show Sidebar")
 	if !ok || toggle.X < 78-1 {
 		t.Fatalf("collapsed sidebar toggle %+v", toggle)

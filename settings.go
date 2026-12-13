@@ -51,7 +51,7 @@ func (a *App) settingsPage() {
 func settingsGroup(title string, body func()) {
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(650), s.TextColor(k.textMuted), s.Padding(0, 4))
-		ui.Column().Style(s.Radius(12), s.Background(k.group), s.BorderWidth(1), s.BorderColor(k.line), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Radius(12), s.Background(k.group), s.Overflow(s.Clip)).Children(func() {
 			// Each row draws the line above it; the first one's is under the edge.
 			ui.Column().Style(s.Margin(-1, 0, 0, 0)).Children(body)
 		})
@@ -101,7 +101,7 @@ func (a *App) accountCard() {
 		}
 		return f
 	})
-	ui.Row().Style(s.Padding(16), s.Gap(14), s.Align(s.Center), s.Radius(12), s.Background(k.group), s.BorderWidth(1), s.BorderColor(k.line)).Children(func() {
+	ui.Row().Style(s.Padding(16), s.Gap(14), s.Align(s.Center), s.Radius(12), s.Background(k.group)).Children(func() {
 		ui.DynamicOn(who.Get, func(f footer) {
 			a.avatarOf(f.who, f.avatar, 40)
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -300,7 +300,7 @@ func (a *App) choiceGroup(title, kind string) {
 		return v
 	}, nil)
 	ui.Show(func() bool { return len(view.Get().all) > 0 }, func() {
-		ui.Column().Style(s.Radius(12), s.Background(k.group), s.BorderWidth(1), s.BorderColor(k.line), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Radius(12), s.Background(k.group), s.Overflow(s.Clip)).Children(func() {
 			ui.Row().Style(s.Padding(10, 12, 10, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
 				ui.Text(func() string {

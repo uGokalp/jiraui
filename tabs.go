@@ -104,10 +104,9 @@ func (a *App) tabItem(t *Tab) {
 		ui.Animate(&ui.Transition{Colors: true, Position: true, Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}}),
 		s.Dynamic(func() s.Attr {
 			if active() {
-				return s.Of(s.NoShrink(true), s.Basis(s.Auto), s.MinWidth(tabActiveMin), s.MaxWidth(tabMax), s.Background(k.tabActive),
-					s.BorderWidth(1), s.BorderColor(k.cardBorder), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))
+				return s.Of(s.NoShrink(true), s.Basis(s.Auto), s.MinWidth(tabActiveMin), s.MaxWidth(tabMax), s.Background(k.tabActive))
 			}
-			return s.Of(s.MinWidth(tabMin), s.MaxWidth(tabBasis), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(k.hover)))
+			return s.Of(s.MinWidth(tabMin), s.MaxWidth(tabBasis), s.Hover(s.Background(k.hover)))
 		}))
 	row.OnHover(hovered.Set)
 	row.Drag(t)
@@ -118,7 +117,7 @@ func (a *App) tabItem(t *Tab) {
 		}
 	})
 	row.Children(func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Left(-1), s.Top((tabH-14)/2-1), s.Width(1), s.Height(14), s.Background(k.tabSep),
+		ui.Box().Style(s.Position(s.Absolute), s.Left(-0.5), s.Top((tabH-14)/2), s.Width(1), s.Height(14), s.Background(k.tabSep),
 			s.Dynamic(func() s.Attr {
 				a.watch()
 				i := a.indexOf(t)
@@ -128,7 +127,7 @@ func (a *App) tabItem(t *Tab) {
 				return s.Opacity(1)
 			}))
 		ui.ButtonBase().Role(ui.RoleTab).Checked(active).Label(label).
-			Style(s.Grow(1), s.MinWidth(0), s.Height(tabH-2), s.Gap(8), s.Align(s.Center), s.Justify(s.Start), s.Background(s.Transparent),
+			Style(s.Grow(1), s.MinWidth(0), s.Height(tabH), s.Gap(8), s.Align(s.Center), s.Justify(s.Start), s.Background(s.Transparent),
 				s.Dynamic(func() s.Attr {
 					right := float32(tabPad)
 					if closable() && (active() || hovered.Get()) {
@@ -170,7 +169,7 @@ func (a *App) tabItem(t *Tab) {
 			})
 		ui.Show(func() bool { return closable() && (active() || hovered.Get()) }, func() {
 			iconButton("x", "Close Tab", tabClose, 10).
-				Style(s.Position(s.Absolute), s.Right(tabCloseInset), s.Top((tabH-2-tabClose)/2), s.Radius(5)).
+				Style(s.Position(s.Absolute), s.Right(tabCloseInset), s.Top((tabH-tabClose)/2), s.Radius(5)).
 				OnClick(a.act(func() { a.closeTab(t) }))
 		})
 	})

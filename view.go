@@ -13,7 +13,7 @@ const (
 	chromeH    = 52
 	cardGap    = 8
 	cardRadius = 12
-	sideRail   = 52
+	sideRail   = cardGap
 	footerH    = 48
 	gap        = 10
 )
@@ -42,8 +42,7 @@ func (a *App) view() {
 			a.chromeBar()
 			a.toolbar()
 			ui.Column().Ref(&a.content).Focusable().FocusRing(false).
-				Style(s.Grow(1), s.MinHeight(0), s.Radius(cardRadius), s.Background(k.canvas), s.Overflow(s.Clip),
-					s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow})).
+				Style(s.Grow(1), s.MinHeight(0), s.Radius(cardRadius), s.Background(k.canvas), s.Overflow(s.Clip)).
 				Children(func() {
 					ui.Show(func() bool { a.watch(); return a.dbNotice != "" }, func() {
 						ui.Text(func() string { a.watch(); return a.dbNotice }).
@@ -114,7 +113,7 @@ func controlTop(bar ui.TitleBar, size float32) float32 {
 func (a *App) chromeBar() {
 	bar := ui.Current().TitleBar()
 	ui.Row().DragWindow().Style(s.Height(chromeH), s.Padding(0, 4, 0, 0), s.Align(s.End), s.ZIndex(1)).Children(func() {
-		ui.Show(func() bool { a.watch(); return a.sideHidden }, func() {
+		ui.Show(func() bool { return !a.sideRoom.Get() }, func() {
 			ui.Row().Style(s.Height(chromeH), s.Align(s.Start), s.NoShrink(true), s.Gap(1), s.Dynamic(func() s.Attr {
 				b := bar.Get()
 				return s.Padding(controlTop(b, 28), 4, 0, chromeLeft(b))
@@ -258,17 +257,50 @@ func (a *App) windowControls() {
 	})
 }
 
+// sideSlide moves the sidebar in and out from the window's edge.
+var sideSlide = ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: sideSlideTime, Ease: ui.EaseInOut}})
+
+const sideSlideTime = 220 * time.Millisecond
+
+// sidePane is the sidebar. The two never overlap: hiding, it slides out
+// first and the page takes its room after; showing, the page gives up the
+// room first and it slides into it. The page is laid out once each way.
+// A toggle mid-slide turns the slide around.
 func (a *App) sidePane() {
-	ui.Column().Style(s.MinHeight(0), s.NoShrink(true), s.Dynamic(func() s.Attr {
-		a.watch()
-		if a.sideHidden {
+	c := ui.Current()
+	var done func()
+	ui.Watch(func() bool { a.watch(); return a.sideHidden }, func(hidden, _ bool) {
+		if done != nil {
+			done()
+			done = nil
+		}
+		if !hidden {
+			a.sideRoom.Set(true)
+			return
+		}
+		done = c.After(sideSlideTime, func() {
+			done = nil
+			if a.sideHidden {
+				a.sideRoom.Set(false)
+			}
+		})
+	})
+	ui.Box().Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+		if !a.sideRoom.Get() {
 			return s.Width(sideRail)
 		}
+		a.watch()
 		return s.Width(a.sideW)
+	}))
+	ui.Column().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.ZIndex(5), s.MinHeight(0), sideSlide, s.Dynamic(func() s.Attr {
+		a.watch()
+		left := float32(0)
+		if a.sideHidden {
+			left = -a.sideW
+		}
+		return s.Of(s.Left(left), s.Width(a.sideW))
 	})).Children(func() {
-		ui.Show(func() bool { a.watch(); return a.sideHidden }, func() {
-			ui.Row().DragWindow().Style(s.Height(chromeH), s.NoShrink(true))
-		}, func() {
+		ui.Show(a.sideRoom, func() {
 			a.sideHeader()
 			a.brand()
 			// The same inset the card keeps, so the account row ends on the

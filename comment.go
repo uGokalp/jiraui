@@ -51,8 +51,7 @@ func (a *App) composer(key string) {
 		}()
 	}
 	box := ui.Column().Style(s.Margin(18, 0, 0, 0), s.Padding(10, 10, 8, 14), s.Gap(6), s.Radius(12), s.Background(k.card),
-		s.BorderWidth(1), s.BorderColor(k.cardBorder), s.Cursor(s.CursorText),
-		s.FocusWithin(s.BorderColor(k.accent), s.Shadow(s.BoxShadow{Spread: 2, Color: k.accent.Alpha(0.25)})))
+		s.Cursor(s.CursorText), s.FocusWithin(s.Shadow(s.BoxShadow{Spread: 2, Color: k.accent.Alpha(0.35)})))
 	box.OnClick(func() { area.Focus() })
 	box.Children(func() {
 		in := ui.TextAreaBase(draft).Placeholder("Add a comment…").Lines(1, 8).OnSubmit(a.act(post))
