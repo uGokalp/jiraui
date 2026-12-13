@@ -373,12 +373,16 @@ func TestChromeLinesUp(t *testing.T) {
 	a.sideHidden = true
 	a.changed()
 	tt.Frame()
-	back, ok = tt.Find("Back")
-	if !ok || back.X < 78-1 {
-		t.Fatalf("collapsed back %+v", back)
+	toggle, ok := tt.Find("Show Sidebar")
+	if !ok || toggle.X < 78-1 {
+		t.Fatalf("collapsed sidebar toggle %+v", toggle)
 	}
-	if back.X > 78+16 {
-		t.Fatalf("collapsed back is further right than the lights need: %+v", back)
+	if toggle.X > 78+16 {
+		t.Fatalf("collapsed sidebar toggle is further right than the lights need: %+v", toggle)
+	}
+	back, ok = tt.Find("Back")
+	if !ok || back.X < toggle.X+toggle.W {
+		t.Fatalf("collapsed back %+v should follow the toggle %+v", back, toggle)
 	}
 }
 

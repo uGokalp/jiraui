@@ -13,6 +13,7 @@ type colors struct {
 	track, tabActive, tabSep   s.Color
 	panelBorder, panelSel      s.Color
 	glassTint, backdrop        s.Color
+	veil                       s.Color
 	line                       s.Color
 	accent, epic               s.Color
 	good, warn, bad, neutral   s.Color
@@ -32,6 +33,7 @@ var lightColors = colors{
 	panelBorder: s.RGBA(255, 255, 255, 0.7),
 	panelSel:    s.RGBA(0, 0, 0, 0.06),
 	glassTint:   s.RGBA(255, 255, 255, 0.42),
+	veil:        s.RGBA(228, 228, 232, 0.5),
 	backdrop:    s.RGBA(0, 0, 0, 0.12),
 	line:        s.RGBA(0, 0, 0, 0.08),
 	accent:      s.Hex("#5e6ad2"), epic: s.Hex("#8250df"),
@@ -52,6 +54,7 @@ var darkColors = colors{
 	panelBorder: s.RGBA(255, 255, 255, 0.14),
 	panelSel:    s.RGBA(255, 255, 255, 0.1),
 	glassTint:   s.RGBA(40, 40, 42, 0.45),
+	veil:        s.RGBA(12, 12, 14, 0.62),
 	backdrop:    s.RGBA(0, 0, 0, 0.35),
 	line:        s.RGBA(255, 255, 255, 0.1),
 	accent:      s.Hex("#828fff"), epic: s.Hex("#b392f0"),
@@ -72,6 +75,7 @@ var k = func() *colors {
 		track: pair(l.track, d.track), tabActive: pair(l.tabActive, d.tabActive), tabSep: pair(l.tabSep, d.tabSep),
 		panelBorder: pair(l.panelBorder, d.panelBorder), panelSel: pair(l.panelSel, d.panelSel),
 		glassTint: pair(l.glassTint, d.glassTint), backdrop: pair(l.backdrop, d.backdrop),
+		veil:   pair(l.veil, d.veil),
 		line:   pair(l.line, d.line),
 		accent: s.Palette.Accent, epic: pair(l.epic, d.epic),
 		good: pair(l.good, d.good), warn: pair(l.warn, d.warn), bad: pair(l.bad, d.bad), neutral: pair(l.neutral, d.neutral),

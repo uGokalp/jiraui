@@ -147,6 +147,9 @@ type App struct {
 	hiddenRev                   uint64
 	sideQuery                   *ui.Signal[string]
 	fieldQuery                  *ui.Signal[string]
+	drafts                      map[string]*ui.Signal[string]
+	moves                       map[string]move
+	moveSent                    map[string]bool
 	md                          *markdown.Options
 	folded                      []string
 	avatars                     map[string]avatarBitmap

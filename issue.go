@@ -300,6 +300,7 @@ func (a *App) activity(iss jira.Issue, bodies []string) {
 	section("Activity", count, func() {
 		if len(iss.Comments) == 0 {
 			ui.Text("No comments yet.").Style(s.FontSize(13), s.TextColor(k.textFaint))
+			a.composer(iss.Key)
 			return
 		}
 		ui.Column().Style(s.Gap(22), s.Padding(6, 0, 0, 0)).Children(func() {
@@ -321,6 +322,7 @@ func (a *App) activity(iss jira.Issue, bodies []string) {
 				})
 			}
 		})
+		a.composer(iss.Key)
 	})
 }
 

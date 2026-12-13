@@ -32,7 +32,7 @@ func (a *App) view() {
 	vibrancy := c.Vibrancy()
 	c.Root().Style(s.Dynamic(func() s.Attr {
 		if vibrancy.Get() {
-			return s.Background(s.Transparent)
+			return s.Background(k.veil)
 		}
 		return s.Background(k.chrome)
 	}))
@@ -118,7 +118,10 @@ func (a *App) chromeBar() {
 			ui.Row().Style(s.Height(chromeH), s.Align(s.Start), s.NoShrink(true), s.Gap(1), s.Dynamic(func() s.Attr {
 				b := bar.Get()
 				return s.Padding(controlTop(b, 28), 4, 0, chromeLeft(b))
-			})).Children(a.history)
+			})).Children(func() {
+				a.sideToggle()
+				a.history()
+			})
 		}, func() {
 			ui.Box().Style(s.Width(cardRadius), s.NoShrink(true))
 		})
@@ -265,12 +268,6 @@ func (a *App) sidePane() {
 	})).Children(func() {
 		ui.Show(func() bool { a.watch(); return a.sideHidden }, func() {
 			ui.Row().DragWindow().Style(s.Height(chromeH), s.NoShrink(true))
-			ui.Column().Style(s.Padding(10, 0, 0, 0), s.Align(s.Center)).Children(func() {
-				iconButton("panel-left", "Show Sidebar", 32, 16).OnClick(a.act(func() {
-					a.sideHidden = false
-					a.save()
-				}))
-			})
 		}, func() {
 			a.sideHeader()
 			a.brand()
@@ -286,9 +283,7 @@ func (a *App) sidePane() {
 func (a *App) brand() {
 	ui.Row().Style(s.Height(44), s.Padding(0, 8, 0, 18), s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		ui.Text(appName).Style(s.FontSize(21), s.FontWeight(700), s.TextColor(k.text))
-		ui.Icon(icon("chevron-down")).Style(s.Width(13), s.Height(13), s.TextColor(k.textMuted), s.Margin(2, 0, 0, 2))
 		ui.Spacer()
-		iconButton("panel-left", "Hide Sidebar", 28, 15).Tooltip("Hide Sidebar  " + cmdSidebar.Keys).OnClick(a.act(func() { cmdSidebar.Run(a) }))
 		iconButton("search", "Search Issues", 28, 15).Tooltip("Search Issues  " + cmdPalette.Keys).OnClick(a.act(a.openPalette))
 	})
 }
@@ -307,9 +302,21 @@ func (a *App) sideHeader() {
 		}
 		return s.Padding(controlTop(b, hist), 8, 0, left)
 	})).Children(func() {
-		ui.Row().Style(s.Height(hist), s.Align(s.Center), s.NoShrink(true), s.Gap(1)).Children(a.history)
+		a.sideToggle()
 		ui.Spacer()
-		a.updateButton()
+		ui.Row().Style(s.Height(hist), s.Align(s.Center), s.NoShrink(true), s.Gap(1)).Children(a.history)
+	})
+}
+
+// sideToggle hides and shows the sidebar from beside the traffic lights,
+// where it stays as the sidebar folds.
+func (a *App) sideToggle() {
+	ui.DynamicOn(func() bool { a.watch(); return a.sideHidden }, func(hidden bool) {
+		label := "Hide Sidebar"
+		if hidden {
+			label = "Show Sidebar"
+		}
+		iconButton("panel-left", label, 28, 15).Tooltip(label + "  " + cmdSidebar.Keys).OnClick(a.act(func() { cmdSidebar.Run(a) }))
 	})
 }
 
@@ -330,7 +337,7 @@ func (a *App) updateButton() {
 		if version != "" {
 			tip = "Update to Kite " + version
 		}
-		b := iconButton("download", tip, 28, 15).Tooltip(tip).OnClick(func() { cmdUpdates.Run(a) })
+		b := iconButton("download", tip, 28, 15).Style(s.Margin(0, 8, 0, 0)).Tooltip(tip).OnClick(func() { cmdUpdates.Run(a) })
 		if version != "" {
 			b.Style(s.Background(k.accent.Alpha(0.14))).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				p.Fill(ui.Rect{X: r.X + r.W - 9, Y: r.Y + 4, W: 6, H: 6}, k.accent, 3)

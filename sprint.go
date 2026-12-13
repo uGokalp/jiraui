@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -138,13 +139,16 @@ func (a *App) sprintPage(r *ui.Route) {
 		}
 		cs, e := a.loadSprintCached(id, 1, force)
 		d.st, d.cols = statusOf(e), cs.cols
+		if issues, moved := a.withMoves(cs.page.Issues); moved {
+			d.cols = keepColumns(groupIssues(issues), cs.cols)
+		}
 		switch {
 		case len(cs.page.Issues) == 0 && e.Refreshing:
 			d.shape.kind = "loading"
 		case len(cs.page.Issues) == 0 && e.Err != nil:
 			d.shape = shape{kind: "error", err: explain(e.Err)}
 		default:
-			d.shape = shape{kind: "board", page: e.Rev, size: len(cs.page.Issues)}
+			d.shape = shape{kind: "board", page: e.Rev, size: len(cs.page.Issues), note: movesKey(d.cols)}
 		}
 		return d
 	}, nil)
@@ -181,7 +185,7 @@ func (a *App) sprintPage(r *ui.Route) {
 		case "error":
 			a.errorState(sh.err)
 		default:
-			a.boardColumns(data.Peek().cols)
+			a.boardColumns(data.Peek().cols, r.Path())
 		}
 	})
 }
@@ -198,7 +202,7 @@ func (a *App) sprintMeta(id int) (goal, state string) {
 
 // boardColumns lays the columns across the page, each as wide as the
 // room allows down to boardColumnMin, past which the board scrolls.
-func (a *App) boardColumns(cols []column) {
+func (a *App) boardColumns(cols []column, from string) {
 	const padX, gapX = 12, 8
 	scroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch),
 		s.Padding(8, padX, 16, padX), s.Gap(gapX))
@@ -214,7 +218,7 @@ func (a *App) boardColumns(cols []column) {
 	})
 	scroll.Children(func() {
 		for _, col := range cols {
-			a.column(col, width)
+			a.column(col, width, from)
 		}
 	})
 }
@@ -274,19 +278,33 @@ func groupIssues(issues []jira.Issue) []column {
 	return cols
 }
 
-func (a *App) column(col column, width s.Attr) {
+// column is one status of the board. A card dropped on it moves the
+// issue to that status.
+func (a *App) column(col column, width s.Attr, from string) {
 	fg, _ := statusColors(col.category, col.name)
-	ui.Column().Style(width, s.NoShrink(true), s.MinHeight(0),
-		s.Radius(12), s.Background(k.well), s.Padding(8)).Children(func() {
-		ui.Row().Style(s.Padding(2, 6, 8, 6), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(fg))
-			ui.Text(col.name).Style(s.FontSize(12), s.FontWeight(650), s.TextColor(k.text))
-			ui.Text(strconv.Itoa(len(col.issues))).Style(s.FontSize(12), s.TextColor(k.textFaint))
+	over := ui.NewSignal(false)
+	el := ui.Column().Style(width, s.NoShrink(true), s.MinHeight(0), s.Radius(12), s.Padding(8), s.BorderWidth(1), quick,
+		s.Dynamic(func() s.Attr {
+			if over.Get() {
+				return s.Of(s.Background(fg.Alpha(0.08)), s.BorderColor(fg.Alpha(0.5)))
+			}
+			return s.Of(s.Background(k.well), s.BorderColor(k.line))
+		}))
+	el.OnDragOver(func(iss jira.Issue, in bool) { over.Set(in && !strings.EqualFold(iss.Status, col.name)) })
+	el.OnDrop(func(iss jira.Issue, _ ui.Point) {
+		over.Set(false)
+		a.moveIssue(iss, col, from)
+	})
+	el.Children(func() {
+		ui.Row().Style(s.Padding(2, 6, 8, 6), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(fg))
+			ui.Text(col.name).Style(s.FontSize(12.5), s.FontWeight(650), s.TextColor(k.text))
+			ui.Text(strconv.Itoa(len(col.issues))).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(k.textMuted), s.Padding(0, 6), s.Radius(8), s.Background(k.track))
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				if len(col.issues) == 0 {
-					ui.Text("Nothing here").Style(s.FontSize(12), s.TextColor(k.textFaint), s.Padding(8, 6))
+					ui.Text("Drop an issue here").Style(s.FontSize(12), s.TextColor(k.textFaint), s.Padding(14, 6), s.TextAlign(s.Center))
 				}
 				for _, iss := range col.issues {
 					a.issueCard(iss)
@@ -298,26 +316,64 @@ func (a *App) column(col column, width s.Attr) {
 
 func (a *App) issueCard(iss jira.Issue) {
 	card := ui.Column().Style(s.Padding(10, 12), s.Gap(6), s.Radius(10), s.Background(k.card), s.Cursor(s.CursorPointer),
+		s.BorderWidth(1), s.BorderColor(k.cardBorder),
 		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}),
 		s.Hover(s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)})),
 		ui.Animate(&ui.Transition{Shadow: true}))
+	card.Drag(iss)
 	card.OnClick(a.act(func() { a.openIssue(iss.Key, newTabClick()) }))
 	a.issueMenu(card, iss.Key, iss.Summary)
 	card.Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Icon(typeIcon(iss.Type)).Style(s.Width(13), s.Height(13), s.TextColor(typeColor(iss.Type)))
-			ui.Text(iss.Key).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(k.textMuted))
+			ui.Text(iss.Key).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(k.textFaint), s.FontFeatures("tnum"))
 			ui.Spacer()
 			if iss.Priority != "" {
 				ui.Icon(priorityIcon(iss.Priority)).Style(s.Width(13), s.Height(13), s.TextColor(priorityColor(iss.Priority)))
 			}
 		})
 		ui.Text(iss.Summary).Style(s.FontSize(13), s.FontWeight(550), s.TextColor(k.text), s.MaxLines(3))
-		ui.Row().Style(s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			if iss.StoryPoints != "" {
+				ui.Text(iss.StoryPoints).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(k.textMuted), s.Padding(1, 7), s.Radius(8), s.Background(k.track))
+			}
 			ui.Spacer()
-			a.avatarOf(assigneeLabel(iss), iss.AssigneeAvatar, 0)
+			a.avatarOf(assigneeLabel(iss), iss.AssigneeAvatar, 22)
 		})
 	})
+}
+
+// keepColumns keeps every column the board had, so that one emptied by a
+// move stays to drop the issue back in.
+func keepColumns(now, before []column) []column {
+	for _, b := range before {
+		found := false
+		for _, n := range now {
+			if n.name == b.name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			now = append(now, column{name: b.name, category: b.category})
+		}
+	}
+	return now
+}
+
+// movesKey tells the board's columns apart by the issues in each, so a
+// move makes the board again.
+func movesKey(cols []column) string {
+	var b strings.Builder
+	for _, c := range cols {
+		b.WriteString(c.name)
+		for _, iss := range c.issues {
+			b.WriteByte(' ')
+			b.WriteString(iss.Key)
+		}
+		b.WriteByte('|')
+	}
+	return b.String()
 }
 
 // sprintMetaCached reads a sprint's own name, state and goal, for a sprint

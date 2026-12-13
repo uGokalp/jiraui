@@ -46,6 +46,7 @@ type listRow struct {
 	count                    int
 	summary, priority        string
 	assignee, assigneeAvatar string
+	kind, status             string
 }
 
 func issueRows(groups []issueGroup) []listRow {
@@ -56,7 +57,7 @@ func issueRows(groups []issueGroup) []listRow {
 		}
 		for _, iss := range g.issues {
 			rows = append(rows, listRow{key: iss.Key, category: iss.StatusCategory, summary: iss.Summary, priority: iss.Priority,
-				assignee: assigneeLabel(iss), assigneeAvatar: iss.AssigneeAvatar})
+				assignee: assigneeLabel(iss), assigneeAvatar: iss.AssigneeAvatar, kind: iss.Type, status: iss.Status})
 		}
 	}
 	return rows
@@ -69,7 +70,7 @@ type listData struct {
 }
 
 var (
-	blurbStyle = s.Of(s.FontSize(11), s.FontWeight(600), s.TextColor(k.textFaint), s.Padding(12, 16, 4, 16))
+	blurbStyle = s.Of(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(0, 28, 8, 28))
 	emptyStyle = s.Of(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(18, 16))
 )
 
@@ -114,9 +115,7 @@ func (a *App) listPage(r *ui.Route, blurb string, jql func() string, path string
 			a.errorState(sh.err)
 			return
 		}
-		if blurb != "" {
-			ui.Text(blurb).Style(blurbStyle)
-		}
+		pageHead(func() string { a.watch(); return a.titleFor(path) }, blurb)
 		if sh.note != "" {
 			ui.Text(sh.note).Style(s.FontSize(12), s.TextColor(k.warn), s.Padding(4, 16, 0, 16))
 		}
@@ -175,11 +174,21 @@ func (a *App) recentPage(r *ui.Route) {
 		return listData{st: statusOf(entry), rows: issueRows(statusGroups(issues))}
 	}, nil)
 	a.freshBar(func() status { return data.Get().st })
-	ui.Text("Issues you opened on this computer, newest first.").Style(blurbStyle)
+	pageHead("Recent", "Issues you opened on this computer, newest first.")
 	ui.Show(func() bool { return len(data.Get().rows) > 0 }, func() {
 		a.issueList(r.Path(), func() []listRow { return data.Get().rows }, true)
 	}, func() {
 		ui.Text("Nothing recent yet. Open an issue and it stays here.").Style(s.FontSize(13), s.TextColor(k.textMuted), s.Padding(18, 20))
+	})
+}
+
+// pageHead names a list page, large, with what it lists under it.
+func pageHead[V ui.StringValue](title V, blurb string) {
+	ui.Column().Style(s.Padding(22, 28, 6, 28), s.Gap(4), s.NoShrink(true)).Children(func() {
+		ui.Text(title).Style(s.FontSize(22), s.FontWeight(650), s.TextColor(k.text), oneLine)
+		if blurb != "" {
+			ui.Text(blurb).Style(s.FontSize(13), s.TextColor(k.textMuted))
+		}
 	})
 }
 
@@ -204,10 +213,11 @@ func (a *App) issueList(path string, rows func() []listRow, assignee bool) {
 	ui.Show(func() bool { return len(rows()) > 0 }, func() {
 		list := ui.List(rows, func(r listRow) string { return r.key }, func(r listRow, _ ui.ListRow) {
 			if r.header != "" {
-				ui.Row().Style(s.Height(32), s.Padding(8, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Height(40), s.Padding(14, 28, 4, 28), s.Gap(8), s.Align(s.Center)).Children(func() {
 					statusMark(r.category, nil)
-					ui.Text(r.header).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(k.textMuted))
-					ui.Text(strconv.Itoa(r.count)).Style(s.FontSize(12), s.TextColor(k.textFaint))
+					ui.Text(r.header).Style(s.FontSize(12.5), s.FontWeight(650), s.TextColor(k.text))
+					ui.Text(strconv.Itoa(r.count)).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(k.textMuted), s.Padding(0, 6), s.Radius(8), s.Background(k.track))
+					ui.Box().Style(s.Grow(1), s.Height(1), s.Background(k.line), s.Margin(0, 0, 0, 6))
 				})
 				return
 			}
@@ -272,36 +282,31 @@ func (a *App) listKeys(list *ui.ListElement[listRow, string], rows func() []list
 	}
 }
 
+// issueRow is one issue of a list: its type and key, its summary, then
+// its status, priority and who has it. The chosen row is a shade.
 func (a *App) issueRow(r listRow, assignee bool, on func() bool) {
-	ink := func() s.Color {
-		if on() {
-			return s.Palette.AccentText
-		}
-		return s.Color{}
-	}
-	row := ui.Row().Style(s.Height(36), s.Margin(1, 8), s.Padding(0, 8), s.Gap(8), s.Radius(7), s.Align(s.Center),
-		s.Cursor(s.CursorPointer), quick, s.Dynamic(func() s.Attr {
+	row := ui.Row().Style(s.Height(42), s.Margin(1, 16), s.Padding(0, 12), s.Gap(12), s.Radius(9), s.Align(s.Center),
+		s.Cursor(s.CursorPointer), quick, s.TextColor(k.text), s.Dynamic(func() s.Attr {
 			if on() {
-				return s.Of(s.Background(k.accent), s.TextColor(s.Palette.AccentText))
+				return s.Of(s.Background(k.panelSel), s.Hover(s.Background(k.panelSel)))
 			}
-			return s.Of(s.TextColor(k.text), s.Hover(s.Background(k.hover)))
+			return s.Hover(s.Background(k.hover))
 		}))
 	a.issueMenu(row, r.key, r.summary)
 	row.OnClick(a.act(func() { a.openIssue(r.key, newTabClick()) }))
 	row.Children(func() {
-		statusMark(r.category, ink)
-		ui.Text(r.key).Style(s.FontSize(12), s.FontWeight(500), s.NoShrink(true), s.MinWidth(72), s.FontFeatures("tnum"), s.Dynamic(func() s.Attr {
-			if on() {
-				return s.TextColor(s.Palette.AccentText.Alpha(0.82))
-			}
-			return s.TextColor(k.textFaint)
-		}))
-		ui.Text(r.summary).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		ui.Icon(typeIcon(r.kind)).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(typeColor(r.kind)))
+		ui.Text(r.key).Style(s.FontSize(12.5), s.FontWeight(500), s.NoShrink(true), s.MinWidth(70), s.FontFeatures("tnum"), s.TextColor(k.textFaint))
+		ui.Text(r.summary).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		if r.status != "" {
+			fg, bg := statusColors(r.category, r.status)
+			ui.Text(r.status).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(fg), s.Padding(2, 8), s.Radius(9), s.Background(bg), s.NoShrink(true))
+		}
 		if r.priority != "" {
 			ui.Icon(priorityIcon(r.priority)).Style(s.Width(13), s.Height(13), s.TextColor(priorityColor(r.priority)), s.NoShrink(true))
 		}
 		if assignee {
-			a.avatarOf(r.assignee, r.assigneeAvatar, 0)
+			a.avatarOf(r.assignee, r.assigneeAvatar, 22)
 		}
 	})
 }

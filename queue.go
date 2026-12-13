@@ -55,7 +55,6 @@ func (a *App) queue(base, key string) {
 					s.BorderWidth(0, 0, 1, 0), s.BorderColor(k.line)).Children(func() {
 					ui.Text(func() string { a.watch(); return a.titleFor(base) }).
 						Style(s.FontSize(15), s.FontWeight(600), s.TextColor(k.text), oneLine, s.Shrink(1), s.MinWidth(0))
-					ui.Icon(icon("chevron-down")).Style(s.Width(13), s.Height(13), s.TextColor(k.textMuted), s.NoShrink(true))
 					ui.Spacer()
 					ui.Text(func() string { return strconv.Itoa(len(rows.Get())) }).Style(s.FontSize(12), s.TextColor(k.textFaint), s.FontFeatures("tnum"))
 				})

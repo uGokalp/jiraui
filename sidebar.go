@@ -34,12 +34,19 @@ func (a *App) sidebar() {
 		a.changed()
 		a.content.Focus(ui.FocusOptions{PreventScroll: true})
 	})
-	item := func(it sideItem, glyph string) {
+	// item is a sidebar row whose chosen look is a shade, with the focus
+	// or without it, as Codex's.
+	item := func(path, glyph, label string) ui.Element {
 		var svg *ui.SVG
 		if glyph != "" {
 			svg = icon(glyph)
 		}
-		ui.SidebarItem(it.path, svg, it.label)
+		return ui.SidebarItem(path, svg, label).Style(s.Dynamic(func() s.Attr {
+			if sel.Get() != path {
+				return s.Attr{}
+			}
+			return s.Of(s.Background(k.panelSel), s.TextColor(k.text), s.Hover(s.Background(k.panelSel)))
+		}))
 	}
 	key := func(it sideItem) string { return it.key }
 	projects := func() []sideItem {
@@ -73,26 +80,32 @@ func (a *App) sidebar() {
 		}
 		return out
 	}, nil)
-	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+	c := ui.Current()
+	dark := ui.NewMemo(func() bool { return c.Theme().Dark })
+	ui.Themed(func() *ui.Theme { return sideTheme(dark.Get()) }).Style(s.Grow(1), s.MinHeight(0), s.Background(s.Transparent)).Children(func() {
 		ui.Sidebar(sel, func() {
 			ui.SidebarSection("Work", nil, func() {
-				ui.SidebarItem("/work", icon("inbox"), "Your work")
-				ui.SidebarItem("/recent", icon("clock"), "Recent")
+				item("/work", "inbox", "Your work").Children(func() { sideCount(a.workCount) })
+				item("/recent", "clock", "Recent").Children(func() {
+					sideCount(func() string { a.watch(); return countLabel(len(a.recent)) })
+				})
 			})
 			ui.SidebarSection("Projects", a.projectsOpen, func() {
-				ui.For(projects, key, func(it sideItem) { item(it, "folder") })
+				ui.For(projects, key, func(it sideItem) {
+					item(it.path, "folder", it.label).Children(func() { sideCount(it.key) })
+				})
 			})
 			ui.SidebarSection("Active sprints", a.sprintsOpen, func() {
 				ui.Show(func() bool { return len(sprints.Get()) == 0 }, func() {
-					ui.SidebarItem("/no-sprint", nil, "No active sprint")
+					item("/no-sprint", "", "No active sprint")
 				})
-				ui.For(sprints, key, func(it sideItem) { item(it, "kanban") })
+				ui.For(sprints, key, func(it sideItem) { item(it.path, "kanban", it.label) })
 			})
 			ui.Show(func() bool { return len(filters()) > 0 }, func() {
 				// Made inside Show, the section does not see the ones above it,
 				// so it takes their spacing itself.
 				ui.SidebarSection("Filters", a.filtersOpen, func() {
-					ui.For(filters, key, func(it sideItem) { item(it, "bookmark") })
+					ui.For(filters, key, func(it sideItem) { item(it.path, "bookmark", it.label) })
 				}).Style(s.Padding(12, 0, 0, 0))
 			})
 		}).Style(s.Grow(1), s.MinHeight(0), s.Background(s.Transparent))
@@ -174,9 +187,16 @@ func (a *App) sideFooter() {
 		}
 		return f
 	})
+	ui.Row().Style(s.Height(footerH), s.NoShrink(true), s.Gap(4), s.Align(s.Center),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(k.line)).Children(func() {
+		a.account(who, inset)
+		a.updateButton()
+	})
+}
+
+func (a *App) account(who *ui.Memo[footer], inset s.Attr) {
 	ui.Row().Role(ui.RoleButton).Label(func() string { return who.Get().who }).
-		Style(s.Height(footerH), s.NoShrink(true), inset, s.Gap(8), s.Align(s.Center),
-			s.BorderWidth(1, 0, 0, 0), s.BorderColor(k.line), hoverable).
+		Style(s.Height(footerH-1), s.Grow(1), s.MinWidth(0), inset, s.Gap(8), s.Align(s.Center), hoverable).
 		OnClick(a.act(a.openSettings)).
 		Children(func() {
 			ui.DynamicOn(who.Get, func(f footer) {
@@ -187,4 +207,57 @@ func (a *App) sideFooter() {
 				})
 			})
 		})
+}
+
+var sideThemes [2]*ui.Theme
+
+// sideTheme is the window's theme with the accent taken out: the sidebar
+// is gray, its icons muted and its chosen item a shade, not a color.
+func sideTheme(dark bool) *ui.Theme {
+	i := 0
+	if dark {
+		i = 1
+	}
+	if t := sideThemes[i]; t != nil {
+		return t
+	}
+	var t ui.Theme
+	if dark {
+		t = *ui.DarkTheme()
+		t.Accent, t.AccentHover, t.AccentPressed = s.Hex("#a1a1a6"), s.RGBA(255, 255, 255, 0.12), s.RGBA(255, 255, 255, 0.14)
+		t.AccentText = s.Hex("#ffffff")
+		t.SurfaceHover, t.SurfacePressed = s.RGBA(255, 255, 255, 0.06), s.RGBA(255, 255, 255, 0.1)
+	} else {
+		t = *ui.LightTheme()
+		t.Accent, t.AccentHover, t.AccentPressed = s.Hex("#6e6e73"), s.RGBA(0, 0, 0, 0.08), s.RGBA(0, 0, 0, 0.1)
+		t.AccentText = s.Hex("#1d1d1f")
+		t.SurfaceHover, t.SurfacePressed = s.RGBA(0, 0, 0, 0.045), s.RGBA(0, 0, 0, 0.07)
+	}
+	t.InactiveAccent = t.Accent
+	sideThemes[i] = &t
+	return &t
+}
+
+// workCount is how many issues are yours and open, once a page of them
+// has been read.
+func (a *App) workCount() string {
+	a.watch()
+	cp, e := a.loadSearchCached(workJQL, 1, false, false)
+	if len(e.Body) == 0 {
+		return ""
+	}
+	return countLabel(cp.page.Total)
+}
+
+func countLabel(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// sideCount is the faint figure at the end of a sidebar item: a count,
+// or a project's key.
+func sideCount[V ui.StringValue](text V) {
+	ui.Text(text).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(k.textFaint), s.FontFeatures("tnum"), s.NoShrink(true))
 }
