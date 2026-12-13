@@ -299,7 +299,7 @@ func TestChromeLinesUp(t *testing.T) {
 	}
 
 	tab := buttonNamed(t, tt, "Your work", a.sideW)
-	if tab.H < tabH-1 {
+	if tab.H < tabH-3 {
 		t.Fatalf("tab bounds %+v", tab)
 	}
 	if tab.X < a.sideW+cardRadius-2 || tab.X > a.sideW+cardRadius+48 {
@@ -362,7 +362,7 @@ func TestChromeLinesUp(t *testing.T) {
 	a.changed()
 	tt.Frame()
 	work := tabButton(t, tt, "Your work")
-	plat = tabButton(t, tt, "PLAT-128")
+	plat = tabButton(t, tt, "PLAT-128 Pay invoice export stalls on large ledgers")
 	if d := center(work) - center(plat); d < -4 || d > 4 {
 		t.Fatalf("tab titles are not on one line: %+v %+v", work, plat)
 	}

@@ -40,6 +40,7 @@ func (a *App) view() {
 		a.sidePane()
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, cardGap, cardGap, 0)).Children(func() {
 			a.chromeBar()
+			a.toolbar()
 			ui.Column().Ref(&a.content).Focusable().FocusRing(false).
 				Style(s.Grow(1), s.MinHeight(0), s.Radius(cardRadius), s.Background(k.canvas), s.Overflow(s.Clip),
 					s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow})).
@@ -126,25 +127,8 @@ func (a *App) chromeBar() {
 		ui.Row().Style(s.Height(chromeH), s.Align(s.Start), s.NoShrink(true), s.Gap(2), s.Dynamic(func() s.Attr {
 			return s.Padding(controlTop(bar.Get(), 28), 0, 0, 0)
 		})).Children(func() {
-			iconButton("command", "Command Palette", 28, 15).Tooltip("Command Palette  " + cmdPalette.Keys).OnClick(a.act(a.openPalette))
-			iconButton("plus", "New Tab", 28, 15).Tooltip("New Tab  " + cmdNewTab.Keys).OnClick(a.act(func() { cmdNewTab.Run(a) }))
-			iconButton("refresh-cw", "Refresh", 28, 15).Tooltip("Refresh").OnClick(a.act(a.refresh))
-			ui.Show(func() bool { a.watch(); return a.currentIssueKey() != "" }, func() {
-				iconButton("copy", "Copy key", 28, 14).Tooltip("Copy key").OnClick(func() {
-					if key := a.currentIssueKey(); key != "" {
-						a.writeClipboard(key)
-						ui.Current().Toast("Copied " + key)
-					}
-				})
-				ui.Show(func() bool { a.watch(); return !a.sample && a.baseURL != "" }, func() {
-					iconButton("external-link", "Open in browser", 28, 14).Tooltip("Open in browser").OnClick(func() {
-						if key := a.currentIssueKey(); key != "" {
-							a.openURL(strings.TrimRight(a.baseURL, "/") + "/browse/" + key)
-						}
-					})
-				})
-			})
 			a.searchCapsule()
+			iconButton("command", "Command Palette", 28, 15).Tooltip("Command Palette  " + cmdPalette.Keys).OnClick(a.act(a.openPalette))
 			a.windowControls()
 		})
 	})
@@ -289,10 +273,23 @@ func (a *App) sidePane() {
 			})
 		}, func() {
 			a.sideHeader()
+			a.brand()
 			// The same inset the card keeps, so the account row ends on the
 			// card's bottom corner instead of running past the curve.
 			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 0, cardGap, 0)).Children(a.sidebar)
 		})
+	})
+}
+
+// brand names the app over the sidebar, with the ways to find what is
+// not on it.
+func (a *App) brand() {
+	ui.Row().Style(s.Height(44), s.Padding(0, 8, 0, 18), s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Text(appName).Style(s.FontSize(21), s.FontWeight(700), s.TextColor(k.text))
+		ui.Icon(icon("chevron-down")).Style(s.Width(13), s.Height(13), s.TextColor(k.textMuted), s.Margin(2, 0, 0, 2))
+		ui.Spacer()
+		iconButton("panel-left", "Hide Sidebar", 28, 15).Tooltip("Hide Sidebar  " + cmdSidebar.Keys).OnClick(a.act(func() { cmdSidebar.Run(a) }))
+		iconButton("search", "Search Issues", 28, 15).Tooltip("Search Issues  " + cmdPalette.Keys).OnClick(a.act(a.openPalette))
 	})
 }
 

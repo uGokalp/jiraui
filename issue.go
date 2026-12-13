@@ -41,6 +41,14 @@ func (a *App) issuePage(r *ui.Route, raw string) {
 	}, nil)
 	a.freshBar(func() status { return data.Get().st })
 	a.issueKeys(r, key)
+	path := r.Path()
+	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+		a.queue(path[:strings.LastIndex(path, "/")], key)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() { a.issueBody(key, data) })
+	})
+}
+
+func (a *App) issueBody(key string, data *ui.Memo[issueData]) {
 	kind := func() shape {
 		sh := data.Get().shape
 		sh.page, sh.size = 0, 0
@@ -72,7 +80,7 @@ func (a *App) issuePage(r *ui.Route, raw string) {
 					ui.DynamicOn(current, func(shape) {
 						ci, iss := issue()
 						ui.Column().Selectable().Style(s.Grow(1), s.MinWidth(0), s.Padding(22, 40, 64, 40), s.MaxWidth(issueWidth)).Children(func() {
-							a.breadcrumb(iss)
+							eyebrow(iss)
 							ui.Text(iss.Summary).Style(s.FontSize(22), s.FontWeight(650), s.TextColor(k.text), s.Padding(6, 0, 0, 0))
 							section("Description", "", func() {
 								if strings.TrimSpace(ci.desc) == "" {
@@ -214,28 +222,16 @@ func section(title, count string, body func()) {
 	})
 }
 
-func (a *App) breadcrumb(iss jira.Issue) {
+// eyebrow is the issue's type and key over its summary. Where it sits,
+// its project and epic, is on the toolbar.
+func eyebrow(iss jira.Issue) {
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-		sep := func() { ui.Text("/").Style(s.FontSize(12), s.TextColor(k.textFaint)) }
-		if name := projectLabel(iss); name != "" {
-			textLink(name, 12).OnClick(a.act(func() {
-				if iss.ProjectKey != "" {
-					a.goTo("/project/" + iss.ProjectKey)
-				}
-			}))
-			sep()
-		}
-		if iss.EpicKey != "" {
-			textLink(iss.EpicKey, 12).OnClick(a.act(func() { a.openIssue(iss.EpicKey, false) }))
-			sep()
-		}
-		if iss.Parent != nil {
-			parent := iss.Parent.Key
-			textLink(parent, 12).OnClick(a.act(func() { a.openIssue(parent, false) }))
-			sep()
-		}
 		ui.Icon(typeIcon(iss.Type)).Style(s.Width(13), s.Height(13), s.TextColor(typeColor(iss.Type)))
-		ui.Text(iss.Key).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(k.textMuted))
+		label := iss.Key
+		if iss.Type != "" {
+			label = iss.Type + " · " + iss.Key
+		}
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(550), s.TextColor(k.textFaint))
 	})
 }
 

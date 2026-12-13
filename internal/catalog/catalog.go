@@ -178,6 +178,20 @@ func compareNewer(a, b Item) int {
 	return strings.Compare(a.Key, b.Key)
 }
 
+// Get is the indexed issue with key, if there is one.
+func (c *Catalog) Get(key string) (Item, bool) {
+	if c == nil {
+		return Item{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	i, ok := c.byKey[key]
+	if !ok {
+		return Item{}, false
+	}
+	return c.entries[i].item, true
+}
+
 // Len reports how many issues are indexed.
 func (c *Catalog) Len() int {
 	if c == nil {
