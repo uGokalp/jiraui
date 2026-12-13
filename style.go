@@ -39,15 +39,15 @@ var lightColors = colors{
 }
 
 var darkColors = colors{
-	chrome: s.Hex("#2a2a2c"), canvas: s.Hex("#1c1c1e"),
-	card: s.Hex("#2c2c2e"), cardBorder: s.RGBA(255, 255, 255, 0.08),
+	chrome: s.Hex("#18181a"), canvas: s.Hex("#1c1c1e"),
+	card: s.Hex("#2a2a2d"), cardBorder: s.RGBA(255, 255, 255, 0.08),
 	shadow: s.RGBA(0, 0, 0, 0.4),
-	well:   s.Hex("#232325"),
+	well:   s.Hex("#141416"),
 
 	text: s.Hex("#f5f5f7"), textMuted: s.Hex("#aeaeb2"), textFaint: s.Hex("#8e8e93"),
 	hover: s.RGBA(255, 255, 255, 0.06), pressed: s.RGBA(255, 255, 255, 0.1),
 
-	track: s.RGBA(255, 255, 255, 0.08), tabActive: s.RGBA(255, 255, 255, 0.14), tabSep: s.RGBA(255, 255, 255, 0.16),
+	track: s.RGBA(255, 255, 255, 0.08), tabActive: s.Hex("#2a2a2d"), tabSep: s.RGBA(255, 255, 255, 0.16),
 
 	panelBorder: s.RGBA(255, 255, 255, 0.14),
 	panelSel:    s.RGBA(255, 255, 255, 0.1),

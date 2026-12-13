@@ -146,6 +146,7 @@ type App struct {
 	hidden                      map[string]hiddenItems
 	hiddenRev                   uint64
 	sideQuery                   *ui.Signal[string]
+	fieldQuery                  *ui.Signal[string]
 	md                          *markdown.Options
 	folded                      []string
 	avatars                     map[string]avatarBitmap
@@ -219,7 +220,7 @@ func newApp(dir string) *App {
 		lanes: 4, sideW: 248, auth: "bearer",
 		projectsOpen: ui.NewSignal(true), sprintsOpen: ui.NewSignal(true), filtersOpen: ui.NewSignal(true),
 		paletteOpen: ui.NewSignal(false), paletteQuery: ui.NewSignal(""), paletteSel: ui.NewSignal(0),
-		searchText: ui.NewSignal(""), sideQuery: ui.NewSignal(""),
+		searchText: ui.NewSignal(""), sideQuery: ui.NewSignal(""), fieldQuery: ui.NewSignal(""),
 		draftURL: ui.NewSignal(""), draftUser: ui.NewSignal(""), draftSecret: ui.NewSignal(""), draftCA: ui.NewSignal(""),
 		authIdx: ui.NewSignal(0), appearIdx: ui.NewSignal(0),
 		seen:       map[string]int{},

@@ -82,6 +82,7 @@ func (a *App) issueBody(key string, data *ui.Memo[issueData]) {
 						ui.Column().Selectable().Style(s.Grow(1), s.MinWidth(0), s.Padding(22, 40, 64, 40), s.MaxWidth(issueWidth)).Children(func() {
 							eyebrow(iss)
 							ui.Text(iss.Summary).Style(s.FontSize(22), s.FontWeight(650), s.TextColor(k.text), s.Padding(6, 0, 0, 0))
+							a.facts(iss)
 							section("Description", "", func() {
 								if strings.TrimSpace(ci.desc) == "" {
 									ui.Text("No description.").Style(s.FontSize(13.5), s.TextColor(k.textFaint))
@@ -324,8 +325,40 @@ func (a *App) activity(iss jira.Issue, bodies []string) {
 }
 
 func (a *App) properties(iss jira.Issue) {
-	ui.ScrollView().Style(s.Width(sidePanelW), s.NoShrink(true), s.MinHeight(0), s.Background(k.well)).Children(func() {
-		ui.Column().Selectable().Style(s.Padding(16), s.Gap(14)).Children(func() {
+	ui.Column().Style(s.Width(sidePanelW), s.NoShrink(true), s.MinHeight(0), s.Background(k.well), s.BorderWidth(0, 0, 0, 1), s.BorderColor(k.line)).Children(func() {
+		a.fieldFilter()
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(a.fields(iss))
+	})
+}
+
+// fieldFilter narrows the side panel to the fields whose name has what
+// is typed in it.
+func (a *App) fieldFilter() {
+	var in ui.Element
+	field := ui.Row().Role(ui.RoleSearch).Style(s.Height(34), s.Margin(12, 12, 4, 12), s.Gap(8), s.Padding(0, 8, 0, 12), s.Radius(toolRadius),
+		s.Align(s.Center), s.NoShrink(true), s.Background(k.card), s.Cursor(s.CursorText), s.BorderWidth(1), s.BorderColor(k.cardBorder),
+		s.FocusWithin(s.BorderColor(k.accent), s.Shadow(s.BoxShadow{Spread: 2, Color: k.accent.Alpha(0.3)})))
+	field.Children(func() {
+		ui.Icon(icon("search")).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(k.textFaint))
+		t := ui.TextInputBase(a.fieldQuery).Placeholder("Filter fields…")
+		t.FocusRing(false).Ref(&in).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(k.text))
+		t.OnShortcut(0, ui.KeyEscape, func() { a.fieldQuery.Set("") })
+		ui.Show(func() bool { return a.fieldQuery.Get() != "" }, func() {
+			iconButton("x", "Clear filter", 18, 10).OnClick(func() { a.fieldQuery.Set("") })
+		})
+	})
+	field.OnClick(func() { in.Focus() })
+}
+
+// fieldShown reports whether a field named label passes the filter.
+func (a *App) fieldShown(label string) bool {
+	q := strings.ToLower(stringsTrim(a.fieldQuery.Peek()))
+	return q == "" || strings.Contains(strings.ToLower(label), q)
+}
+
+func (a *App) fields(iss jira.Issue) func() {
+	return func() {
+		ui.Column().Selectable().Style(s.Padding(4, 12, 16, 12), s.Gap(10)).Children(func() {
 			a.card("Details", func(prop propFn) {
 				prop("Type", func() {
 					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -388,7 +421,7 @@ func (a *App) properties(iss jira.Issue) {
 			}
 			if iss.Estimate != "" || iss.Remaining != "" || iss.Spent != "" {
 				a.card("Time tracking", func(prop propFn) {
-					timeBar(iss)
+					prop("", func() { timeBar(iss) })
 					if iss.Estimate != "" {
 						prop("Estimated", func() { value(iss.Estimate) })
 					}
@@ -421,9 +454,52 @@ func (a *App) properties(iss jira.Issue) {
 				}
 			})
 		})
+	}
+}
+
+// facts are the few fields read first, as chips under the summary:
+// status, who has it, how urgent, which sprint, how big.
+func (a *App) facts(iss jira.Issue) {
+	ui.Row().Style(s.Gap(8), s.Padding(12, 0, 0, 0), s.Wrap(true), s.Align(s.Center)).Children(func() {
+		if iss.Status != "" {
+			fg, bg := statusColors(iss.StatusCategory, iss.Status)
+			fact(func() {
+				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(fg))
+				ui.Text(iss.Status).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(fg))
+			}).Style(s.Background(bg))
+		}
+		if who := assigneeLabel(iss); who != "" {
+			fact(func() {
+				a.avatarOf(who, iss.AssigneeAvatar, 18)
+				ui.Text(who).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(k.textMuted))
+			})
+		}
+		if iss.Priority != "" {
+			fact(func() {
+				ui.Icon(priorityIcon(iss.Priority)).Style(s.Width(12), s.Height(12), s.TextColor(priorityColor(iss.Priority)))
+				ui.Text(iss.Priority).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(k.textMuted))
+			})
+		}
+		if len(iss.Sprints) > 0 {
+			fact(func() {
+				ui.Icon(icon("kanban")).Style(s.Width(12), s.Height(12), s.TextColor(k.textMuted))
+				ui.Text(iss.Sprints[len(iss.Sprints)-1]).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(k.textMuted))
+			})
+		}
+		if iss.StoryPoints != "" {
+			fact(func() {
+				ui.Text(iss.StoryPoints+" points").Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(k.textMuted))
+			})
+		}
 	})
 }
 
+func fact(body func()) ui.Element {
+	return ui.Row().Style(s.Height(26), s.Padding(0, 10), s.Gap(6), s.Radius(7), s.Align(s.Center), s.Background(k.hover)).Children(body)
+}
+
+// propFn adds a field to a card. A field with no label is drawn across
+// the card, and neither the filter nor hiding takes it away.
 type propFn func(label string, build func())
 
 // card is one group of the side panel. Its title folds it, a field's menu
@@ -439,11 +515,15 @@ func (a *App) card(title string, body func(prop propFn)) {
 		for _, f := range a.hiddenFields {
 			b.WriteString("\x00" + f)
 		}
+		b.WriteString("\x01" + a.fieldQuery.Get())
 		return b.String()
 	}
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.DynamicOn(look, func(string) {
-			folded := slices.Contains(a.folded, title)
+			if !a.anyField(body) {
+				return
+			}
+			folded := slices.Contains(a.folded, title) && stringsTrim(a.fieldQuery.Peek()) == ""
 			chevron := "chevron-down"
 			if folded {
 				chevron = "chevron-right"
@@ -462,10 +542,17 @@ func (a *App) card(title string, body func(prop propFn)) {
 				return
 			}
 			var hidden []string
-			ui.Column().Style(s.Radius(10), s.Background(k.card), s.Padding(4, 0)).Children(func() {
+			ui.Column().Style(s.Gap(1)).Children(func() {
 				body(func(label string, build func()) {
+					if label == "" {
+						build()
+						return
+					}
 					if slices.Contains(a.hiddenFields, label) {
 						hidden = append(hidden, label)
+						return
+					}
+					if !a.fieldShown(label) {
 						return
 					}
 					a.propRow(label, build)
@@ -495,13 +582,24 @@ func (a *App) card(title string, body func(prop propFn)) {
 	})
 }
 
+// anyField reports whether a card has a field the filter lets through.
+func (a *App) anyField(body func(prop propFn)) bool {
+	any := false
+	body(func(label string, _ func()) {
+		if label != "" && !slices.Contains(a.hiddenFields, label) && a.fieldShown(label) {
+			any = true
+		}
+	})
+	return any
+}
+
 func (a *App) propRow(label string, build func()) {
 	hide := a.act(func() {
 		a.hiddenFields = toggled(a.hiddenFields, label, true)
 		a.save()
 	})
 	hovered := ui.NewSignal(false)
-	row := ui.Row().Style(s.Gap(10), s.Padding(7, 8, 7, 14), s.MinHeight(34), s.Align(s.Center))
+	row := ui.Row().Style(s.Gap(10), s.Padding(5, 4, 5, 10), s.MinHeight(32), s.Radius(7), s.Align(s.Center), s.Hover(s.Background(k.hover)), quick)
 	row.OnHover(hovered.Set)
 	row.ContextMenu(func(m *ui.Menu) {
 		m.EditItems()
@@ -509,7 +607,7 @@ func (a *App) propRow(label string, build func()) {
 		m.Item("Hide " + label).OnClick(hide)
 	})
 	row.Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Width(96), s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(12.5), s.TextColor(k.textFaint), s.Width(92), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Start)).Children(build)
 		ui.Show(hovered, func() {
 			iconButton("eye-off", "Hide "+label, 20, 11).Tooltip("Hide this field").OnClick(hide)
@@ -532,7 +630,7 @@ func listProp(prop propFn, label string, list []string) {
 func chips(list []string) {
 	ui.Row().Style(s.Gap(4), s.Wrap(true)).Children(func() {
 		for _, item := range list {
-			ui.Text(item).Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.Padding(2, 7), s.Radius(5), s.Background(k.well))
+			ui.Text(item).Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.Padding(2, 7), s.Radius(5), s.Background(k.track))
 		}
 	})
 }
@@ -592,7 +690,7 @@ func timeBar(iss jira.Issue) {
 	if iss.EstimateSec > 0 && iss.SpentSec > iss.EstimateSec {
 		ink = k.warn
 	}
-	ui.Box().Style(s.Height(6), s.Margin(8, 14, 4, 14), s.Radius(3), s.Background(k.track)).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Style(s.Height(6), s.Margin(8, 10, 4, 10), s.Radius(3), s.Background(k.track)).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * frac, H: r.H}, ink, 3)
 	})
 }
