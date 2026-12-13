@@ -38,7 +38,7 @@ func (a *App) view() {
 	}))
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		a.sidePane()
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, cardGap, cardGap, 0)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, cardGap, cardGap, 0), sideSlide).Children(func() {
 			a.chromeBar()
 			a.toolbar()
 			ui.Column().Ref(&a.content).Focusable().FocusRing(false).
@@ -257,31 +257,34 @@ func (a *App) windowControls() {
 	})
 }
 
-// sideSlide moves the sidebar in and out from the window's edge.
-var sideSlide = ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: sideSlideTime, Ease: ui.EaseInOut}})
+// sideSlide moves the sidebar and the page together: the page is laid
+// out once at its new width and glides to its new place beside the
+// sidebar's edge, so nothing reflows while they move and no gap opens
+// between them.
+var sideSlide = ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: sideSlideTime, Ease: ui.EaseOut}})
 
-const sideSlideTime = 220 * time.Millisecond
+const sideSlideTime = 240 * time.Millisecond
 
-// sidePane is the sidebar. The two never overlap: hiding, it slides out
-// first and the page takes its room after; showing, the page gives up the
-// room first and it slides into it. The page is laid out once each way.
-// A toggle mid-slide turns the slide around.
+// sidePane is the sidebar, on a panel of its own that slides out past the
+// window's edge. Its contents stay while it slides away, then go.
 func (a *App) sidePane() {
 	c := ui.Current()
+	mounted := ui.NewSignal(!a.sideHidden)
 	var done func()
 	ui.Watch(func() bool { a.watch(); return a.sideHidden }, func(hidden, _ bool) {
 		if done != nil {
 			done()
 			done = nil
 		}
+		a.sideRoom.Set(!hidden)
 		if !hidden {
-			a.sideRoom.Set(true)
+			mounted.Set(true)
 			return
 		}
-		done = c.After(sideSlideTime, func() {
+		done = c.After(sideSlideTime+40*time.Millisecond, func() {
 			done = nil
 			if a.sideHidden {
-				a.sideRoom.Set(false)
+				mounted.Set(false)
 			}
 		})
 	})
@@ -300,7 +303,7 @@ func (a *App) sidePane() {
 		}
 		return s.Of(s.Left(left), s.Width(a.sideW))
 	})).Children(func() {
-		ui.Show(a.sideRoom, func() {
+		ui.Show(mounted, func() {
 			a.sideHeader()
 			a.brand()
 			// The same inset the card keeps, so the account row ends on the

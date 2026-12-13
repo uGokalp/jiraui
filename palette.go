@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,7 +11,10 @@ import (
 
 type paletteItem struct {
 	title, detail, keys, glyph string
-	run                        func()
+	// key and kind are an issue's, shown as its tab shows it: the type's
+	// icon and the key before the summary. section groups the rows.
+	key, kind, section string
+	run                func()
 }
 
 func (a *App) paletteItems() []paletteItem {
@@ -29,19 +31,19 @@ func (a *App) paletteItems() []paletteItem {
 		for _, it := range a.cat.Search(q, 8) {
 			it := it
 			items = append(items, paletteItem{
-				title: it.Key, detail: it.Summary, glyph: "hash",
+				title: it.Summary, key: it.Key, kind: it.Type, detail: it.Status, section: "Issues",
 				run: func() { a.openIssue(it.Key, false) },
 			})
 		}
 		if looksLikeKey(q) {
 			key := strings.ToUpper(q)
 			items = append([]paletteItem{{
-				title: "Open " + key, glyph: "arrow-up",
+				title: "Open " + key, glyph: "external-link", section: "Go to",
 				run: func() { a.openIssue(key, false) },
 			}}, items...)
 		}
 		items = append(items, paletteItem{
-			title: "Search Jira for “" + q + "”", glyph: "search",
+			title: "Search Jira for “" + q + "”", glyph: "search", section: "Search",
 			run: func() {
 				if t := a.tab(); t != nil {
 					t.Router.Push("/search?q=" + urlQuery(q))
@@ -53,7 +55,7 @@ func (a *App) paletteItems() []paletteItem {
 		for _, it := range a.cat.Search("", 5) {
 			it := it
 			items = append(items, paletteItem{
-				title: it.Key, detail: it.Summary, keys: "Recent", glyph: "clock",
+				title: it.Summary, key: it.Key, kind: it.Type, detail: it.Status, section: "Recent issues",
 				run: func() { a.openIssue(it.Key, false) },
 			})
 		}
@@ -64,7 +66,7 @@ func (a *App) paletteItems() []paletteItem {
 		}
 		cmd := cmd
 		items = append(items, paletteItem{
-			title: cmd.Title, keys: cmd.Keys, glyph: "command",
+			title: cmd.Title, keys: cmd.Keys, glyph: "command", section: "Commands",
 			run: func() { cmd.Run(a) },
 		})
 	}
@@ -77,6 +79,9 @@ func (a *App) paletteItems() []paletteItem {
 type paletteRow struct {
 	i                          int
 	title, detail, keys, glyph string
+	key, kind, section         string
+	// head is set on the first row of a section, which shows its name.
+	head bool
 }
 
 func (a *App) palette() {
@@ -89,7 +94,8 @@ func (a *App) palette() {
 		list := items.Get()
 		out := make([]paletteRow, len(list))
 		for i, it := range list {
-			out[i] = paletteRow{i: i, title: it.title, detail: it.detail, keys: it.keys, glyph: it.glyph}
+			out[i] = paletteRow{i: i, title: it.title, detail: it.detail, keys: it.keys, glyph: it.glyph,
+				key: it.key, kind: it.kind, section: it.section, head: i == 0 || list[i-1].section != it.section}
 		}
 		return out
 	}, nil)
@@ -113,27 +119,33 @@ func (a *App) palette() {
 		}
 	}
 	ui.DialogBase(a.paletteOpen, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(k.backdrop), s.Justify(s.Start), s.Padding(72, 0, 0, 0))
-		panel.Material(glass.Glass{Style: glass.Regular, Tint: k.glassTint}).
-			Style(s.Width(520), s.MaxHeight(440), s.Radius(14), s.BorderWidth(1), s.BorderColor(k.panelBorder),
-				s.Shadow(s.BoxShadow{Y: 18, Blur: 50, Spread: -12, Color: s.RGBA(0, 0, 0, 0.22)}))
-		ui.Row().Style(s.Padding(12, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(k.panelBorder)).Children(func() {
-			ui.Icon(icon("search")).Style(s.Width(16), s.Height(16), s.TextColor(k.textFaint))
-			in := ui.TextInputBase(a.paletteQuery).Placeholder("Issues, sprints, commands")
-			in.AutoFocus().Style(s.Grow(1), s.FontSize(15))
+		backdrop.Style(s.Background(k.backdrop), s.Justify(s.Start), s.Padding(88, 0, 0, 0))
+		panel.Style(s.Width(600), s.MaxHeight(480), s.Radius(14), s.Background(k.group), s.Overflow(s.Clip),
+			s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -16, Color: s.RGBA(0, 0, 0, 0.35)}))
+		ui.Row().Style(s.Height(52), s.Padding(0, 18), s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Icon(icon("search")).Style(s.Width(17), s.Height(17), s.TextColor(k.textMuted))
+			in := ui.TextInputBase(a.paletteQuery).Placeholder("Search issues, or type a command")
+			in.AutoFocus().FocusRing(false).Style(s.Grow(1), s.FontSize(16), s.TextColor(k.text))
 			in.OnShortcut(0, ui.KeyDown, move(1))
 			in.OnShortcut(0, ui.KeyUp, move(-1))
 			in.OnSubmit(func() { run(max(min(a.paletteSel.Peek(), len(items.Peek())-1), 0)) })
+			ui.Text("esc").Style(s.FontSize(11), s.FontWeight(550), s.TextColor(k.textFaint), s.Padding(2, 6), s.Radius(5), s.Background(k.track))
 		})
+		ui.Box().Style(s.Height(1), s.Background(k.line), s.NoShrink(true))
 		ui.Watch(a.paletteQuery.Get, func(_, _ string) { a.paletteSel.Set(0) })
-		ui.ScrollView().Style(s.MaxHeight(380), s.Padding(6)).Children(func() {
+		ui.ScrollView().Style(s.MaxHeight(380), s.Padding(6, 8, 8, 8)).Children(func() {
 			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
-				ui.Text("No matches").Style(s.FontSize(13), s.TextColor(k.textFaint), s.Padding(12))
+				ui.Text("Nothing matches").Style(s.FontSize(13), s.TextColor(k.textFaint), s.Padding(14, 12))
 			})
-			ui.For(rows, func(r paletteRow) string { return r.glyph + "\x00" + r.title + "\x00" + r.detail }, func(r paletteRow) {
+			ui.For(rows, func(r paletteRow) string {
+				return r.section + "\x00" + r.glyph + "\x00" + r.key + "\x00" + r.title + "\x00" + r.detail + "\x00" + boolKey(r.head)
+			}, func(r paletteRow) {
 				on := func() bool { return sel.Get() == r.i }
+				if r.head {
+					ui.Text(r.section).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(k.textFaint), s.Padding(10, 10, 4, 10))
+				}
 				var row ui.Element
-				ui.Row().Ref(&row).Style(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				ui.Row().Ref(&row).Style(s.Height(38), s.Padding(0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer),
 					s.Dynamic(func() s.Attr {
 						if on() {
 							return s.Background(k.panelSel)
@@ -142,15 +154,19 @@ func (a *App) palette() {
 					})).
 					OnClick(func() { run(r.i) }).
 					Children(func() {
-						ui.Icon(icon(r.glyph)).Style(s.Width(15), s.Height(15), s.TextColor(k.textMuted))
-						ui.Text(r.title).Style(s.FontSize(13.5), s.FontWeight(550), s.TextColor(k.text), oneLine, s.NoShrink(true))
-						if r.detail != "" {
-							ui.Text(r.detail).Style(s.FontSize(13), s.TextColor(k.textFaint), oneLine, s.Grow(1), s.MinWidth(0))
+						if r.key != "" {
+							ui.Icon(typeIcon(r.kind)).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(typeColor(r.kind)))
+							ui.Text(r.key).Style(s.FontSize(12.5), s.FontWeight(550), s.TextColor(k.textFaint), s.FontFeatures("tnum"), s.NoShrink(true))
 						} else {
-							ui.Spacer()
+							ui.Icon(icon(r.glyph)).Style(s.Width(15), s.Height(15), s.NoShrink(true), s.TextColor(k.textMuted))
+						}
+						ui.Text(r.title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(k.text), oneLine, s.Shrink(1), s.MinWidth(0))
+						ui.Spacer()
+						if r.detail != "" {
+							ui.Text(r.detail).Style(s.FontSize(12), s.TextColor(k.textFaint), oneLine, s.NoShrink(true))
 						}
 						if r.keys != "" {
-							ui.Text(r.keys).Style(s.FontSize(11), s.TextColor(k.textFaint), s.Padding(2, 6), s.Radius(5), s.Background(k.hover), s.NoShrink(true))
+							ui.Text(r.keys).Style(s.FontSize(11), s.FontWeight(550), s.TextColor(k.textMuted), s.Padding(2, 6), s.Radius(5), s.Background(k.track), s.NoShrink(true))
 						}
 					})
 				ui.Watch(on, func(v, _ bool) {
@@ -160,5 +176,23 @@ func (a *App) palette() {
 				})
 			})
 		})
+		ui.Row().Style(s.Height(34), s.Padding(0, 16), s.Gap(16), s.Align(s.Center), s.NoShrink(true), s.BorderWidth(1, 0, 0, 0), s.BorderColor(k.line)).Children(func() {
+			hint := func(keys, what string) {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(keys).Style(s.FontSize(11), s.FontWeight(550), s.TextColor(k.textMuted), s.Padding(1, 5), s.Radius(4), s.Background(k.track))
+					ui.Text(what).Style(s.FontSize(11.5), s.TextColor(k.textFaint))
+				})
+			}
+			hint("↑↓", "Move")
+			hint("↩", "Open")
+			hint("⌘↩", "Open in a new tab")
+		})
 	})
+}
+
+func boolKey(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }

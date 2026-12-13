@@ -163,8 +163,8 @@ func TestSidebarHidesAndComesBack(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	endPage, _ := tt.Find(row)
-	if midPage.X != page.X {
-		t.Fatalf("the page should wait for the sidebar to leave: %v then %v", page.X, midPage.X)
+	if !(endPage.X < midPage.X && midPage.X < page.X) {
+		t.Fatalf("the page should glide with the sidebar: %v, %v, %v", page.X, midPage.X, endPage.X)
 	}
 	if endPage.X > page.X-a.sideW+20 {
 		t.Fatalf("the page should take the window once the sidebar is gone: %v", endPage.X)
