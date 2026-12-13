@@ -145,7 +145,7 @@ func (a *App) palette() {
 					ui.Text(r.section).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(k.textFaint), s.Padding(10, 10, 4, 10))
 				}
 				var row ui.Element
-				ui.Row().Ref(&row).Style(s.Height(38), s.Padding(0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				ui.Row().Ref(&row).Style(s.Height(38), s.Margin(0, 0, 3, 0), s.Padding(0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer),
 					s.Dynamic(func() s.Attr {
 						if on() {
 							return s.Background(k.panelSel)
