@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- The window is a workspace. Tabs keep a steady width and fade their label instead of squeezing it, and show the issue's type, key and summary. A path bar under them leads back through the list, project, epic and parent. An issue opens beside the list it came from, so you can move down the list while reading.
+- The issue lifts its status, assignee, priority, sprint and points under the summary. A filter above its fields finds one by name or value, and a box under the activity adds a comment (⌘↩ sends it).
+- Drag a card across the sprint board to move it. When the move needs a resolution, Kite fills it; when it needs anything else, it says so and leaves the card where it was.
+- The sidebar shows how many issues are in Your work and Recent, and ⌘\ slides it away with the page following, so the page gets the whole window.
+- Your work, Recent, projects, filters and Settings are redrawn: grouped with counts, flat, in neutral grays, and darker in dark mode. ⌘K groups issues and commands, shows issues as their tabs do, and ⌘↩ opens one in a new tab.
+- A new app icon, at the size of other apps in the Dock.
+
 ## 0.8.1
 
 - Keys walk the issues: ↓ ↑ or J K choose an issue in a list and Return opens it; on the issue, J and K go to the next and previous issue of that list and Esc goes back to it. ⇧⌘] and ⇧⌘[, or ⌥⌘→ and ⌥⌘←, switch tabs, and a Go menu holds Back and Forward.
